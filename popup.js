@@ -501,6 +501,191 @@ function goBack() {
   $('#backButton').hidden = state.backStack.length === 0;
 }
 
+const flowRichEditors = new Map();
+
+function sanitizeFlowMailHtml(value) {
+  const source = String(value || '').slice(0, 2300000);
+  const styles = new Map();
+  for (const block of source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+    for (const entry of block[1].matchAll(/\.([\w-]+)\s*\{([^}]+)\}/g)) styles.set(entry[1], entry[2]);
+  }
+  const template = document.createElement('template');
+  const fragment = source.match(/<!--\s*StartFragment\s*-->([\s\S]*?)<!--\s*EndFragment\s*-->/i)?.[1] || source.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1] || source;
+  template.innerHTML = /<(?:tr|td|th|col)\b/i.test(fragment) && !/<table\b/i.test(fragment) ? `<table>${fragment}</table>` : fragment;
+  const tags = new Set('A B BLOCKQUOTE BR COL COLGROUP DIV EM FONT H1 H2 H3 H4 HR I LI OL P S SPAN STRIKE STRONG SUB SUP TABLE TBODY TD TFOOT TH THEAD TR U UL IMG'.split(' '));
+  const discard = new Set('SCRIPT STYLE IFRAME OBJECT EMBED FORM SVG MATH TEMPLATE NOSCRIPT'.split(' '));
+  let imageCount = 0;
+  for (const node of template.content.querySelectorAll('*')) {
+    if (discard.has(node.tagName)) { node.remove(); continue; }
+    if (!tags.has(node.tagName)) { node.replaceWith(...node.childNodes); continue; }
+    const attrs = Object.fromEntries([...node.attributes].map(({ name, value }) => [name, value]));
+    [...node.attributes].forEach(({ name }) => node.removeAttribute(name));
+    if (node.tagName === 'IMG') {
+      const src = attrs.src || '';
+      if (src.length > 699080 || !/^data:image\/(png|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(src) || imageCount >= 3) { node.remove(); continue; }
+      imageCount++; node.setAttribute('src', src); node.setAttribute('alt', '본문 이미지'); continue;
+    }
+    const ink = (attrs.class || '').split(/\s+/).map((name) => styles.get(name) || '').join(';') + ';' + (attrs.style || '');
+    const style = ink.split(';').filter((rule) => /^(?:color|background(?:-color)?|font-(?:family|size|style|weight)|border(?:-[\w-]+)?|text-align|text-decoration|vertical-align|width|height|padding(?:-[\w-]+)?|white-space|margin(?:-[\w-]+)?|line-height)\s*:[^<>{}]+$/i.test(rule.trim()) && !/url\s*\(|expression\s*\(|[\\@]/i.test(rule));
+    if (style.length) node.setAttribute('style', style.join(';'));
+    if (/^(left|right|center|justify)$/i.test(attrs.align || '')) node.style.textAlign = attrs.align;
+    for (const key of ['colspan','rowspan']) if (/^\d{1,3}$/.test(attrs[key] || '')) node.setAttribute(key, attrs[key]);
+    if (node.tagName === 'FONT') {
+      if (/^[1-7]$/.test(attrs.size || '')) node.style.fontSize = ['', '10px','13px','16px','18px','24px','32px','48px'][Number(attrs.size)];
+      const face = MailTableEditor.safeFontFace(attrs.face);
+      if (face && !node.style.fontFamily) node.style.fontFamily = face;
+      if (/^#[\da-f]{3,8}$/i.test(attrs.color || '')) node.style.color = attrs.color;
+    }
+    if (node.tagName === 'A' && /^(?:https?:\/\/|mailto:)[^\s<>]+$/i.test(attrs.href || '')) node.setAttribute('href', attrs.href);
+  }
+  return template.innerHTML;
+}
+
+function setFlowRichBody(id, body, html) {
+  const field = document.getElementById(id); field.value = body || '';
+  const controller = flowRichEditors.get(id);
+  if (controller) controller.load(html);
+}
+
+function flowRichBody(id) {
+  const controller = flowRichEditors.get(id);
+  return controller?.active ? sanitizeFlowMailHtml(controller.editor.innerHTML) : '';
+}
+
+function mountFlowRichBody(id) {
+  const field = document.getElementById(id);
+  const editor = document.createElement('div');
+  editor.id = `${id}Formatted`;
+  editor.className = 'flow-rich-editor'; editor.contentEditable = 'true'; editor.setAttribute('role', 'textbox'); editor.setAttribute('aria-label', '서식 있는 메일 본문'); editor.setAttribute('aria-multiline', 'true'); editor.hidden = true;
+  const host = document.createElement('div'); host.className = 'flow-format-host';
+  host.innerHTML = `${MailTableEditor.ribbon('flow', editor.id)}
+    <div data-flow-link-fields hidden><input type="url" aria-label="링크 주소" placeholder="https://" data-flow-url><button type="button" data-flow-link-apply>넣기</button></div>`;
+  field.before(host); field.after(editor);
+  const toolbar = host.querySelector('[data-flow-tools]'); const more = toolbar.querySelector('details');
+  const tableTools = MailTableEditor.mount(editor, toolbar);
+  const linkFields = host.querySelector('[data-flow-link-fields]'); const urlField = host.querySelector('[data-flow-url]');
+  let range = null;
+  let revision = 0;
+  const capture = () => {
+    const selection = getSelection();
+    if (selection?.rangeCount && editor.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+      range = selection.getRangeAt(0).cloneRange();
+      toolbar.querySelectorAll('[data-flow-command][aria-pressed]').forEach((control) => control.setAttribute('aria-pressed', String(document.queryCommandState(control.dataset.flowCommand))));
+    }
+  };
+  const restore = (saved = range) => {
+    editor.focus(); const selection = getSelection();
+    if (saved && editor.contains(saved.commonAncestorContainer)) { selection.removeAllRanges(); selection.addRange(saved); }
+    else selection.collapse(editor, editor.childNodes.length);
+  };
+  const enable = () => {
+    if (!editor.hidden) return;
+    const start = field.selectionStart; const end = field.selectionEnd;
+    editor.innerHTML = GmailFlowCore.escapeMailText(field.value).replace(/\r?\n/g, '<br>');
+    const point = (offset) => {
+      for (const [index, node] of Array.from(editor.childNodes).entries()) {
+        if (offset === 0) return [editor, index];
+        if (node.nodeType === Node.TEXT_NODE && offset <= node.length) return [node, offset];
+        offset -= node.nodeType === Node.TEXT_NODE ? node.length : 1;
+      }
+      return [editor, editor.childNodes.length];
+    };
+    range = document.createRange(); range.setStart(...point(start)); range.setEnd(...point(end));
+    field.hidden = true; editor.hidden = false;
+  };
+  const update = () => {
+    field.value = editor.innerText || (editor.querySelector('img') ? '[본문 이미지]' : '');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const controller = { editor, get active() { return !editor.hidden; }, load(html) {
+    revision++; range = null; more.open = false; linkFields.hidden = true; tableTools.reset();
+    field.hidden = Boolean(html); editor.hidden = !html;
+    editor.innerHTML = sanitizeFlowMailHtml(html);
+  }, insert(text) { enable(); restore(); document.execCommand('insertText', false, text); capture(); } };
+  flowRichEditors.set(id, controller);
+  host.addEventListener('pointerdown', capture, true);
+  toolbar.addEventListener('mousedown', (event) => { if (event.target.closest('button')) event.preventDefault(); });
+  editor.addEventListener('focusout', capture);
+  editor.addEventListener('pointerup', capture);
+  editor.addEventListener('keyup', capture);
+  editor.addEventListener('focus', () => { if (id === 'body') composeInsertionTarget = id; });
+  if (id === 'body') { editor.setAttribute('aria-autocomplete', 'list'); editor.setAttribute('aria-controls', 'variableAutocomplete'); editor.setAttribute('aria-expanded', 'false'); }
+  editor.addEventListener('input', (event) => { capture(); update(); if (id === 'body' && !event.isComposing) renderVariableAutocomplete(editor); });
+  editor.addEventListener('drop', (event) => event.preventDefault());
+  const applyFormat = (cmd, value = null) => {
+    enable(); restore(); MailTableEditor.applyTextCommand(cmd, value); capture(); more.open = false;
+  };
+  MailTableEditor.bindFontPicker(toolbar, applyFormat);
+  toolbar.addEventListener('click', (event) => {
+    const cmd = event.target.closest('[data-flow-command]')?.dataset.flowCommand; if (!cmd) return;
+    applyFormat(cmd, cmd === 'hiliteColor' ? toolbar.querySelector('[data-flow-color="hiliteColor"]').value : null);
+  });
+  toolbar.addEventListener('change', (event) => {
+    const command = event.target.dataset.flowSelect || event.target.dataset.flowColor; if (!command) return;
+    const value = event.target.value;
+    applyFormat(command === 'align' ? value : command, command === 'align' ? null : value);
+    if (event.target.matches('select')) event.target.value = '';
+  });
+  const showLink = () => { enable(); linkFields.hidden = false; urlField.focus(); };
+  host.querySelector('[data-flow-link]').addEventListener('click', showLink);
+  editor.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); capture(); showLink(); }
+  });
+  host.querySelector('[data-flow-link-apply]').addEventListener('click', () => {
+    const url = urlField.value.trim();
+    if (!/^(?:https?:\/\/|mailto:)[^\s<>]+$/i.test(url)) { urlField.setCustomValidity('https:// 또는 mailto: 주소를 입력하세요.'); urlField.reportValidity(); return; }
+    restore();
+    if (getSelection().isCollapsed) document.execCommand('insertHTML', false, `<a href="${GmailFlowCore.escapeMailText(url)}">${GmailFlowCore.escapeMailText(url)}</a>`);
+    else document.execCommand('createLink', false, url);
+    urlField.value = ''; linkFields.hidden = true;
+  });
+  urlField.addEventListener('input', () => urlField.setCustomValidity(''));
+  const file = host.querySelector('[data-flow-file]');
+  const addImage = (image) => {
+    if (!image) return;
+    if (!/^image\/(png|jpeg|gif)$/i.test(image.type) || image.size > 512 * 1024 || editor.querySelectorAll('img').length >= 3) {
+      void showAlert('본문 사진은 PNG·JPG·GIF, 한 장당 512KB까지 3장 넣을 수 있습니다.'); return;
+    }
+    enable(); const saved = range; const initial = revision; const reader = new FileReader();
+    reader.onload = () => {
+      if (initial !== revision || !editor.getClientRects().length || editor.querySelectorAll('img').length >= 3) return;
+      restore(saved); document.execCommand('insertHTML', false, sanitizeFlowMailHtml(`<img src="${reader.result}">`));
+    };
+    reader.readAsDataURL(image);
+  };
+  host.querySelector('[data-flow-image]').addEventListener('click', () => { enable(); file.click(); });
+  file.addEventListener('change', () => { addImage(file.files[0]); file.value = ''; });
+  const paste = async (event) => {
+    const html = event.clipboardData?.getData('text/html') || '';
+    const image = [...(event.clipboardData?.files || [])].find((item) => item.type.startsWith('image/'));
+    const table = /<(?:table|tr|td|th)[\s>]/i.test(html);
+    if (image && !table) { event.preventDefault(); capture(); addImage(image); return; }
+    if (!html) return;
+    const wasPlain = editor.hidden; const caret = field.selectionStart;
+    const end = field.selectionEnd;
+    const plain = event.clipboardData.getData('text/plain'); const initial = revision;
+    event.preventDefault(); capture();
+    let enhanced = '';
+    if (table && globalThis.gmailFlowDesktop?.recoverExcelPaste) {
+      try { enhanced = await globalThis.gmailFlowDesktop.recoverExcelPaste(html, plain); } catch (_) {}
+    }
+    if (revision !== initial || (document.activeElement !== field && document.activeElement !== editor)) return;
+    const cleaned = sanitizeFlowMailHtml(enhanced || html) || GmailFlowCore.escapeMailText(plain).replace(/\r?\n/g, '<br>');
+    enable();
+    if (wasPlain) {
+      const before = GmailFlowCore.escapeMailText(field.value.slice(0, caret)).replace(/\r?\n/g, '<br>');
+      const after = GmailFlowCore.escapeMailText(field.value.slice(end)).replace(/\r?\n/g, '<br>');
+      editor.innerHTML = before + cleaned + after; restore(); capture(); update();
+    } else document.execCommand('insertHTML', false, cleaned);
+  };
+  field.addEventListener('paste', paste); editor.addEventListener('paste', paste);
+}
+
+function renderFlowMailBody(node, item) {
+  if (item?.bodyHtml && !/src="cid:/i.test(item.bodyHtml)) node.innerHTML = sanitizeFlowMailHtml(item.bodyHtml);
+  else node.textContent = item?.body || '(본문 없음)';
+}
+
 function getComposeInput() {
   return {
     columns: state.columns,
@@ -511,6 +696,7 @@ function getComposeInput() {
     scheduleTime: $('#scheduleTime').value,
     subject: $('#subject').value,
     body: $('#body').value,
+    bodyHtml: flowRichBody('body'),
     postscript: $('#postscript').value,
     emptyDraftEnabled: state.emptyDraftEnabled,
     emptyDraftCount: $('#emptyDraftCount').value
@@ -539,6 +725,7 @@ function captureWorkspace() {
       scheduleTime: $('#scheduleTime').value,
       subject: $('#subject').value,
       body: $('#body').value,
+      bodyHtml: flowRichBody('body'),
       postscript: $('#postscript').value,
       emptyDraftCount: $('#emptyDraftCount').value
     },
@@ -588,7 +775,7 @@ async function restoreWorkspace() {
   $('#scheduleDate').value = saved.compose.scheduleDate || '';
   $('#scheduleTime').value = saved.compose.scheduleTime || '09:00';
   $('#subject').value = saved.compose.subject || '';
-  $('#body').value = saved.compose.body || '';
+  setFlowRichBody('body', saved.compose.body, saved.compose.bodyHtml);
   $('#postscript').value = saved.compose.postscript || '';
   $('#emptyDraftCount').value = saved.compose.emptyDraftCount || '1';
   $('#emptyDraftToggle').textContent = state.emptyDraftEnabled ? '－' : '＋';
@@ -1227,6 +1414,7 @@ function renderComposeVariableStatus() {
 
 function insertComposeVariable(name) {
   const target = $(`#${composeInsertionTarget}`) || $('#body'); const token = `{${name}}`;
+  if (target.id === 'body' && flowRichEditors.get('body')?.active) { flowRichEditors.get('body').insert(token); return; }
   target.focus(); const start = target.selectionStart ?? target.value.length; const end = target.selectionEnd ?? start;
   target.setRangeText(token, start, end, 'end'); target.dispatchEvent(new Event('input', { bubbles: true }));
 }
@@ -1260,6 +1448,13 @@ function variableCaretPosition(target, caret) {
 
 function applyVariableAutocomplete(name) {
   const current = variableAutocompleteState; if (!current) return;
+  if (current.range) {
+    const { target, range } = current;
+    if (!target.contains(range.commonAncestorContainer)) { hideVariableAutocomplete(); return; }
+    hideVariableAutocomplete(); target.focus();
+    const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    document.execCommand('insertText', false, `{${name}}`); return;
+  }
   const target = current.target; const end = target.selectionEnd ?? current.caret;
   target.setRangeText(`{${name}}`, current.start, end, 'end');
   hideVariableAutocomplete(); target.focus(); target.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1267,9 +1462,13 @@ function applyVariableAutocomplete(name) {
 
 function renderVariableAutocomplete(target) {
   const menu = $('#variableAutocomplete');
-  const caret = target.selectionStart ?? target.value.length;
-  if ((target.selectionEnd ?? caret) !== caret) { hideVariableAutocomplete(); return; }
-  const match = target.value.slice(0, caret).match(/\{([^{}\r\n]*)$/);
+  if (target.hidden) return;
+  const selection = target.isContentEditable ? getSelection() : null;
+  if (target.isContentEditable && (!selection?.rangeCount || !selection.isCollapsed || selection.anchorNode?.nodeType !== Node.TEXT_NODE || !target.contains(selection.anchorNode))) { hideVariableAutocomplete(); return; }
+  const caret = selection ? selection.anchorOffset : (target.selectionStart ?? target.value.length);
+  if (!selection && (target.selectionEnd ?? caret) !== caret) { hideVariableAutocomplete(); return; }
+  const text = selection ? selection.anchorNode.textContent : target.value;
+  const match = text.slice(0, caret).match(/\{([^{}\r\n]*)$/);
   if (!match) { hideVariableAutocomplete(); return; }
   const query = match[1].trim().toLocaleLowerCase('ko-KR');
   const available = GmailFlowCore.getVariableNames(state.columns);
@@ -1278,6 +1477,11 @@ function renderVariableAutocomplete(target) {
   const items = [...starts, ...contains];
   if (variableAutocompleteState?.target && variableAutocompleteState.target !== target) { variableAutocompleteState.target.setAttribute('aria-expanded', 'false'); variableAutocompleteState.target.removeAttribute('aria-activedescendant'); }
   variableAutocompleteState = { target, start: caret - match[0].length, caret, items, index: 0 };
+  if (selection) {
+    const range = selection.getRangeAt(0).cloneRange();
+    range.setStart(selection.anchorNode, caret - match[0].length);
+    variableAutocompleteState.range = range;
+  }
   if (items.length) {
     menu.replaceChildren(...items.map((name, index) => {
       const button = document.createElement('button'); button.type = 'button'; button.id = `${target.id}-variable-option-${index}`; button.role = 'option'; button.dataset.variableAutocomplete = name; button.classList.toggle('active', index === 0); button.setAttribute('aria-selected', String(index === 0));
@@ -1285,7 +1489,8 @@ function renderVariableAutocomplete(target) {
     }));
   } else menu.innerHTML = '<div class="variable-autocomplete-empty">일치하는 명단 컬럼이 없습니다.</div>';
   target.setAttribute('aria-expanded', 'true'); if (items.length) target.setAttribute('aria-activedescendant', `${target.id}-variable-option-0`); else target.removeAttribute('aria-activedescendant');
-  const point = variableCaretPosition(target, caret); menu.hidden = false;
+  const caretRect = selection?.getRangeAt(0).getBoundingClientRect();
+  const point = caretRect ? { left: caretRect.left, top: caretRect.bottom + 4 } : variableCaretPosition(target, caret); menu.hidden = false;
   const width = Math.min(360, Math.max(190, menu.offsetWidth));
   menu.style.left = `${Math.max(8, Math.min(point.left, innerWidth - width - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(point.top, innerHeight - Math.min(menu.scrollHeight, 220) - 8))}px`;
@@ -1307,7 +1512,7 @@ function renderPreviewItem(index) {
   if (state.attachments.length) $('#previewMeta').textContent += ` · 첨부 ${state.attachments.length}개`;
   $('#previewTo').textContent = `받는 사람: ${item.email || '없음'}`;
   $('#previewSubject').textContent = item.subject || '(제목 없음)';
-  $('#previewBody').textContent = item.body || '(본문 없음)';
+  renderFlowMailBody($('#previewBody'), item);
 }
 
 async function openPersonalizedPreview() {
@@ -2084,7 +2289,7 @@ function applyMailTemplate(template) {
   if (!template) return;
   state.activeTemplateId = template.id;
   $('#subject').value = template.subject || '';
-  $('#body').value = template.body || '';
+  setFlowRichBody('body', template.body, template.bodyHtml);
   $('#postscript').value = template.postscript || '';
   $('#gmailLabel').value = template.label || '';
   $('#sendMethod').value = template.sendMethod || '임시 저장';
@@ -2163,7 +2368,7 @@ async function saveTemplate() {
   if (!name?.trim()) return;
   if (name.trim().length > 50) { await showAlert('템플릿 이름은 50자 이하여야 합니다.'); return; }
   if (!$('#subject').value.trim() && !$('#body').value.trim() && !$('#postscript').value.trim()) { await showAlert('제목, 본문, 추신 중 하나는 입력해야 합니다.'); return; }
-  const template = { id: makeId(), name: name.trim(), subject: $('#subject').value, body: $('#body').value, postscript: $('#postscript').value, label: $('#gmailLabel').value, sendMethod: $('#sendMethod').value, createdAt: new Date().toISOString() };
+  const template = { id: makeId(), name: name.trim(), subject: $('#subject').value, body: $('#body').value, bodyHtml: flowRichBody('body'), postscript: $('#postscript').value, label: $('#gmailLabel').value, sendMethod: $('#sendMethod').value, createdAt: new Date().toISOString() };
   state.templates.unshift(template);
   state.activeTemplateId = template.id;
   await storage.set('templates', state.templates);
@@ -2345,7 +2550,7 @@ function openDraftBatchEditor() {
   state.draftEditBatchId = batch.id;
   state.draftEditAttachments = [...(batch.attachments || [])];
   $('#draftEditSubject').value = batch.subjectTemplate ?? inferLegacyTemplate(first.subject, first.variables);
-  $('#draftEditBody').value = batch.bodyTemplate ?? inferLegacyTemplate(first.body, first.variables);
+  setFlowRichBody('draftEditBody', batch.bodyTemplate ?? inferLegacyTemplate(first.body, first.variables), batch.bodyHtmlTemplate);
   $('#draftEditPostscript').value = batch.postscriptTemplate || '';
   const variables = [...new Set(batch.items.flatMap((item) => Object.keys(item.variables || {})))];
   $('#draftEditSummary').textContent = `${batch.items.filter((item) => item.draftId).length}개 초안 · 사용 가능 변수 ${variables.length ? variables.map((name) => `{{${name}}}`).join(', ') : '없음'}`;
@@ -2426,7 +2631,7 @@ function showHistoryMessage(itemId) {
   $('#historyMessageSubject').textContent = item.subject || '(제목 없음)';
   $('#historyMessageSender').textContent = batch.senderEmail ? `나 <${batch.senderEmail}>` : '나';
   $('#historyMessageRecipient').textContent = `받는 사람: ${recipient || '없음'}`;
-  $('#historyMessageBody').textContent = item.body || '(본문 없음)';
+  renderFlowMailBody($('#historyMessageBody'), item.bodyHtml || !batch.bodyHtmlTemplate ? item : { ...item, bodyHtml: GmailFlowCore.renderRichMail(batch.bodyHtmlTemplate, item.variables || {}, batch.postscriptTemplate) });
   const attachmentBlock = $('#historyMessageAttachmentsBlock');
   const attachments = item.attachments || batch.attachments || [];
   attachmentBlock.hidden = attachments.length === 0;
@@ -2457,7 +2662,7 @@ function renderSendReviewItem() {
   $('#sendReviewSubject').textContent = item.subject || '(제목 없음)';
   $('#sendReviewSender').textContent = sendReviewState.senderEmail ? `나 <${sendReviewState.senderEmail}>` : '나';
   $('#sendReviewTo').textContent = `받는 사람: ${item.email || '없음'}`;
-  $('#sendReviewBody').textContent = item.body || '(본문 없음)';
+  renderFlowMailBody($('#sendReviewBody'), item);
   $('#sendReviewApproved').checked = sendReviewState.approved.has(sendReviewState.index);
   $('#sendReviewApproveAll').checked = approval.all;
   $('#sendReviewApproveAll').indeterminate = approval.partial;
@@ -2938,9 +3143,8 @@ function bindEvents() {
   ['gmailLabel', 'scheduleDate', 'scheduleTime', 'subject', 'body', 'postscript'].forEach((id) => {
     $(`#${id}`).addEventListener('input', (event) => { updateComposeState(); if (['subject', 'body', 'postscript'].includes(id)) renderVariableAutocomplete(event.target); });
   });
-  ['subject', 'body', 'postscript'].forEach((id) => {
-    const target = $(`#${id}`);
-    target.addEventListener('focus', () => { composeInsertionTarget = id; });
+  [$('#subject'), $('#body'), $('#postscript'), flowRichEditors.get('body').editor].forEach((target) => {
+    target.addEventListener('focus', () => { composeInsertionTarget = target.isContentEditable ? 'body' : target.id; });
     target.addEventListener('click', () => renderVariableAutocomplete(target));
     target.addEventListener('keyup', (event) => { if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) renderVariableAutocomplete(target); });
     target.addEventListener('keydown', (event) => {
@@ -3048,6 +3252,7 @@ function bindEvents() {
           subject: $('#subject').value,
           subjectTemplate: $('#subject').value,
           bodyTemplate: $('#body').value,
+          bodyHtmlTemplate: flowRichBody('body'),
           postscriptTemplate: $('#postscript').value,
           scheduledAt,
           sendIntervalMs: (sendReviewResult?.sendIntervalSeconds || 5) * 1000,
@@ -3510,6 +3715,7 @@ function bindEvents() {
         payload: {
           subjectTemplate: $('#draftEditSubject').value,
           bodyTemplate: $('#draftEditBody').value,
+          bodyHtmlTemplate: flowRichBody('draftEditBody'),
           postscriptTemplate: $('#draftEditPostscript').value,
           attachments: state.draftEditAttachments
         }
@@ -3556,9 +3762,9 @@ function bindEvents() {
         payload: {
           name: `${batch.name} · 실패 재전송`, method: '즉시 발송', senderEmail: connection.email || '', scheduledAt: '', label: '',
           sendIntervalMs: (retryReviewResult.sendIntervalSeconds || 5) * 1000,
-          subjectTemplate: batch.subjectTemplate || '', bodyTemplate: batch.bodyTemplate || '', postscriptTemplate: batch.postscriptTemplate || '',
+          subjectTemplate: batch.subjectTemplate || '', bodyTemplate: batch.bodyTemplate || '', bodyHtmlTemplate: batch.bodyHtmlTemplate || '', postscriptTemplate: batch.postscriptTemplate || '',
           attachments: batch.attachments || [],
-          items: failedItems.map((item) => ({ email: item.email, subject: item.subject, body: item.body, variables: item.variables || {} }))
+          items: failedItems.map((item) => ({ email: item.email, subject: item.subject, body: item.body, bodyHtml: item.bodyHtml || GmailFlowCore.renderRichMail(batch.bodyHtmlTemplate, item.variables || {}, batch.postscriptTemplate), variables: item.variables || {} }))
         }
       });
       await refreshMailActivity();
@@ -3658,6 +3864,7 @@ async function init() {
     } catch (_) {}
   }
   state.cloudSyncMeta = await storage.get(CLOUD_SYNC_META_KEY, null);
+  mountFlowRichBody('body'); mountFlowRichBody('draftEditBody');
   await restoreWorkspace();
   await restoreWorkspaceRoster();
   try { await refreshSharedRosterSources(); } catch (_) {}

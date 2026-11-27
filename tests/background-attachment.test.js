@@ -70,6 +70,20 @@ global.fetch = async (url, options) => {
 };
 
 require('../background.js');
+const { createRawMessage } = require('../background.js');
+const { renderRichMail } = require('../core.js');
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL9sAAAAASUVORK5CYII=';
+const richHtml = renderRichMail(`<table><tr><td style="color:#123456">{이름}</td></tr></table><img src="data:image/png;base64,${png}">`, { 이름: '<나>' }, '추신');
+const richMime = Buffer.from(createRawMessage({ email: 'to@example.com', body: '본문', bodyHtml: richHtml }, [{ name:'note.txt', type:'text/plain', data:'aGk=' }]), 'base64url').toString('utf8');
+assert.match(richMime, /multipart\/mixed/);
+assert.match(richMime, /multipart\/alternative/);
+assert.match(richMime, /multipart\/related/);
+assert.match(richMime, /Content-Disposition: inline/);
+assert.match(richMime, /Content-Disposition: attachment/);
+const cid = richMime.match(/Content-ID: <([^>]+)>/)[1];
+const part = richMime.match(/Content-Type: text\/html;[^\r\n]+\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+)\r\n--/)[1];
+const html = Buffer.from(part.replace(/\s/g, ''), 'base64').toString('utf8');
+assert.ok(html.includes(`cid:${cid}`) && html.includes('&lt;나&gt;') && html.includes('color:#123456') && html.includes('추신'));
 
 function send(message) {
   return new Promise((resolve) => runtimeListener(message, {}, resolve));
@@ -171,9 +185,11 @@ function send(message) {
   assert.deepEqual(data.mailBatches[0].items.map((item) => item.status), ['completed', 'canceled']);
 
   let pacedLocalSendCount = 0;
+  let pacedRaw = '';
   global.fetch = async (url, options = {}) => {
     if (isGmailProfileRequest(url)) return gmailProfileResponse(options);
     if (isSentRecordRequest(url)) return sentRecordResponse(url);
+    pacedRaw = JSON.parse(options.body).raw;
     pacedLocalSendCount += 1;
     return { ok: true, status: 200, text: async () => JSON.stringify({ id: `paced-local-${pacedLocalSendCount}`, threadId: `paced-thread-${pacedLocalSendCount}` }) };
   };
@@ -183,7 +199,7 @@ function send(message) {
       name: 'paced local', method: '즉시 발송', senderEmail: 'sender@example.com', label: '', scheduledAt: '', attachments: [],
       sendIntervalMs: 10000,
       items: [
-        { email: 'paced-one@example.com', subject: 'one', body: 'one', variables: {} },
+        { email: 'paced-one@example.com', subject: 'one', body: 'one', bodyHtml: richHtml, variables: {} },
         { email: 'paced-two@example.com', subject: 'two', body: 'two', variables: {} }
       ]
     }
@@ -191,6 +207,7 @@ function send(message) {
   assert.equal(pacedLocalResponse.ok, true);
   const pacedLocalBatch = data.mailBatches.find((batch) => batch.name === 'paced local');
   assert.equal(pacedLocalSendCount, 1, 'a local queue run must not burst-send consecutive recipients');
+  assert.match(Buffer.from(pacedRaw, 'base64url').toString('utf8'), /Content-Disposition: inline/);
   assert.deepEqual(pacedLocalBatch.items.map((item) => item.status), ['completed', 'queued']);
   assert.equal(pacedLocalBatch.items[0].sentRecordState, 'confirmed', 'success requires a Gmail SENT record lookup');
   assert(new Date(pacedLocalBatch.nextSendAt).getTime() >= Date.now() + 9_000, 'the next recipient must wait for the selected interval');

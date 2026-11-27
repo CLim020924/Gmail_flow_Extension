@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('gmailFlowDesktop', {
   storageGet: (keys) => ipcRenderer.invoke('storage:get', keys),
+  recoverExcelPaste: (fragment, plain) => ipcRenderer.invoke('gmail-flow:recover-excel-paste', fragment, plain),
+  listInstalledFonts: () => ipcRenderer.invoke('mail:installed-fonts'),
   storageSet: (values) => ipcRenderer.invoke('storage:set', values),
   sendRuntimeMessage: (message) => ipcRenderer.invoke('runtime:message', message),
   getAuthToken: (options) => ipcRenderer.invoke('identity:get-auth-token', options),

@@ -62,10 +62,10 @@ function makeFile(name, content) {
   return file;
 }
 
-function makeDraft(to, subject, body) {
+function makeDraft(to, subject, body, options) {
   const id = `draft-${nextId++}`;
   const draft = {
-    id, to, subject, body, deleted: false, sent: false,
+    id, to, subject, body, options, deleted: false, sent: false,
     getId: () => id,
     deleteDraft() { draft.deleted = true; drafts.delete(id); },
     send() {
@@ -108,7 +108,7 @@ const context = vm.createContext({
     getFolderById: (id) => folders.get(id),
     getFileById: (id) => files.get(id)
   },
-  GmailApp: { createDraft: (to, subject, body) => makeDraft(to, subject, body), getDraft: (id) => drafts.get(id) || null },
+  GmailApp: { createDraft: (to, subject, body, options) => makeDraft(to, subject, body, options), getDraft: (id) => drafts.get(id) || null },
   Utilities: {
     getUuid: () => `uuid-${nextId++}-abcdefghijklmnopqrstuvwxyz`,
     base64Decode: (value) => Buffer.from(value, 'base64'),
@@ -158,12 +158,15 @@ assert.equal(unauthorized.code, 'UNAUTHORIZED');
 const job = {
   id: 'job-1', name: '테스트 예약', senderEmail: 'sender@example.com', scheduledAt: '2026-11-12T00:02:00.000Z', attachments: [],
   sendIntervalMs: 5000,
-  items: [{ id: 'item-1', email: 'to@example.com', subject: '제목', body: '본문', variables: { 이름: '테스트' } }]
+  inlineImages: [{ id: 'inline1', type: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL9sAAAAASUVORK5CYII=' }],
+  items: [{ id: 'item-1', email: 'to@example.com', subject: '제목', body: '본문', bodyHtml: '<table><tr><td>12</td></tr></table><img src="cid:inline1">', variables: { 이름: '테스트' } }]
 };
 const enqueued = post({ action: 'enqueue', secret: setup.secret, job });
 assert.equal(enqueued.ok, true);
 assert.equal(enqueued.data.status, 'scheduled');
 assert.equal(drafts.size, 1);
+assert.match(drafts.values().next().value.options.htmlBody, /<table/);
+assert.ok(drafts.values().next().value.options.inlineImages.inline1);
 
 const duplicate = post({ action: 'enqueue', secret: setup.secret, job });
 assert.equal(duplicate.ok, true);

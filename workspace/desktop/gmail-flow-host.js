@@ -219,6 +219,12 @@ class GmailFlowHost {
   }
 
   registerIpc() {
+    this.ipcMain.handle('gmail-flow:recover-excel-paste', (event, fragment, plain) => {
+      const frame = event.senderFrame;
+      const { BrowserWindow, clipboard } = require('electron');
+      if (!BrowserWindow.fromWebContents(event.sender)?.isFocused() || !frame?.url?.startsWith(require('node:url').pathToFileURL(this.pagePath).href)) return '';
+      return require(path.join(this.rootPath, 'core.js')).recoverExcelClipboardHtml(clipboard, fragment, plain);
+    });
     this.ipcMain.handle('storage:get', (_event, keys) => this.storage.get(keys));
     this.ipcMain.handle('storage:set', (_event, values) => {
       if (this.shutdownPrepared) return Promise.reject(appShuttingDownError());

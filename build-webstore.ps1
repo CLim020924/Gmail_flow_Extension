@@ -19,6 +19,8 @@ New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
 
 $runtimeFiles = @(
   'background.js',
+  'mail-delivery-policy.js',
+  'online-scheduler-client.js',
   'core.js',
   'desktop-shim.js',
   'popup.html',
@@ -31,6 +33,11 @@ foreach ($file in $runtimeFiles) {
 }
 
 Copy-Item -Recurse -LiteralPath (Join-Path $projectRoot 'icons') -Destination $stageRoot
+$editorAssets = Join-Path $stageRoot 'workspace'
+New-Item -ItemType Directory -Path $editorAssets -Force | Out-Null
+foreach ($file in @('mail-table-editor.js', 'mail-editor-ribbon.css')) {
+  Copy-Item -LiteralPath (Join-Path $projectRoot "workspace/$file") -Destination $editorAssets
+}
 $manifestJson = $manifest | ConvertTo-Json -Depth 10
 [System.IO.File]::WriteAllText(
   (Join-Path $stageRoot 'manifest.json'),

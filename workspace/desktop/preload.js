@@ -84,6 +84,7 @@ async function invokeWithStructuredError(channel, ...args) {
 }
 
 contextBridge.exposeInMainWorld('workspaceDesktop', {
+  listInstalledFonts: () => ipcRenderer.invoke('mail:installed-fonts'),
   setGuideMode: (active) => ipcRenderer.invoke('workspace:guide-mode', Boolean(active)),
   loadState: () => ipcRenderer.invoke('workspace:load'),
   saveState: (state) => invokeWithStructuredError('workspace:save', state),
@@ -111,6 +112,7 @@ contextBridge.exposeInMainWorld('workspaceDesktop', {
   reserveExternalArtifacts: (projectId, kind, keys) => ipcRenderer.invoke('workspace:external-reserve', { projectId, kind, keys }),
   releaseExternalArtifacts: (token) => ipcRenderer.invoke('workspace:external-release', token),
   gmailFlowSummary: () => ipcRenderer.invoke('gmail-flow:summary'),
+  recoverExcelMailPaste: (fragment, plain) => ipcRenderer.invoke('workspace:recover-excel-mail-paste', fragment, plain),
   openProgram: (programId, options) => ipcRenderer.invoke('program:open', programId, options),
   openRosterPicker: (projectId) => ipcRenderer.invoke('workspace:roster:open-picker', projectId),
   openWorkspace: () => ipcRenderer.invoke('workspace:open-main'),

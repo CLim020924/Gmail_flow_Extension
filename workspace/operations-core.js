@@ -2507,7 +2507,8 @@
       const replace = (template) => String(template || '').replace(/\{([^{}]+)\}/g, (_match, key) => variables[key] ?? '');
       const edit = project.data.communication.mailEdits?.[person.id] || {};
       const defaultHtml = project.data.communication.bodyHtmlTemplate || String(project.data.communication.bodyTemplate || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
-      const bodyHtml = replace(edit.bodyHtml || defaultHtml);
+      const bodyHtml = String(edit.bodyHtml || defaultHtml).split(/(<[^>]*>)/g).map((part, index) => index % 2 ? part : part.replace(/\{([^{}]+)\}/g, (_match, key) => String(variables[key] ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>'))).join('');
       const body = replace(edit.body || project.data.communication.bodyTemplate || '').trim() || bodyHtml.replace(/<br\s*\/?\s*>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
       return { personId: person.id, email: person.email, name: person.name, subject: replace(edit.subject || project.data.communication.subjectTemplate), body, bodyHtml, variables, assignments, edited: Boolean(edit.updatedAt) };
     });

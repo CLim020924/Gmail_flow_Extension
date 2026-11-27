@@ -284,3 +284,12 @@ body.roster-manager-mode .primary:hover { background: #105b94; }
   .login-browser-choices { grid-template-columns: 1fr; }
   .login-browser-choice-wide { grid-column: auto; }
 }
+.flow-rich-editor { min-height: 160px; padding: 10px; border: 1px solid #aeb9c4; background: #fff; color: #202124; line-height: 1.5; overflow: auto; }
+.flow-rich-editor:focus { outline: 1px solid #2879b8; }
+.flow-format-host { margin-top: 6px; }
+.flow-format-host + textarea { margin-top: 0; }
+.flow-format-host [data-flow-link-fields]:not([hidden]) { display: flex; align-items: center; gap: 5px; padding: 6px; }
+.flow-format-host [data-flow-url] { margin: 0; min-width: 0; }
+.flow-rich-editor img, .gmail-message-body img { max-width: 100%; height: auto; }
+.flow-rich-editor table, .gmail-message-body table { border-collapse: collapse; }
+.flow-rich-editor td, .flow-rich-editor th, .gmail-message-body td, .gmail-message-body th { border: 1px solid #999; padding: 4px 6px; }

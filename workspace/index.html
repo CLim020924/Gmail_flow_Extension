@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; base-uri 'none'; object-src 'none'">
   <title>CMOE Workspace</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="mail-editor-ribbon.css">
   <link rel="stylesheet" href="extensions/project-calendar/session-scheduler.css">
 </head>
 <body>
@@ -409,11 +410,7 @@
             <div class="applied-resource account-resource"><button id="gmailFlowAccountButton" class="gmail-account-chip" type="button"><span id="gmailFlowAccountAvatar">G</span><span><strong id="gmailFlowAccountText">Workspace Gmail 계정 확인 중</strong><small id="gmailFlowAccountStatus">클릭하여 Workspace 기본 계정 확인</small></span></button><div class="legacy-gmail-flow-resource"><button id="openOriginalGmailFlow" class="secondary-button" type="button">Gmail Flow 열기</button><small id="legacyGmailFlowStatus">Gmail Flow도 Workspace Gmail 계정을 함께 사용합니다.</small></div></div>
             <label class="form-field">메일 제목<input id="mailSubjectTemplate" type="text" aria-autocomplete="list" aria-controls="templateVariableAutocomplete" aria-expanded="false"></label>
             <label id="mailBodyEditorLabel" class="form-field">메일 본문</label>
-            <div class="rich-toolbar" data-editor-toolbar="mailBodyEditor" role="toolbar" aria-label="메일 서식">
-              <button type="button" data-rich-command="bold" aria-label="굵게" aria-pressed="false"><strong aria-hidden="true">B</strong></button><button type="button" data-rich-command="italic" aria-label="기울임" aria-pressed="false"><em aria-hidden="true">I</em></button><button type="button" data-rich-command="underline" aria-label="밑줄" aria-pressed="false"><u aria-hidden="true">U</u></button>
-              <button type="button" data-rich-command="insertUnorderedList">목록</button><button type="button" data-rich-command="removeFormat">서식 지우기</button>
-              <label>글자색 <input type="color" value="#202124" data-rich-color="foreColor"></label><label>배경색 <input type="color" value="#fff2cc" data-rich-color="hiliteColor"></label>
-            </div>
+            <div data-mail-compose-tools="mailBodyEditor"></div>
             <div id="mailBodyEditor" class="rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="mailBodyEditorLabel" aria-autocomplete="list" aria-controls="templateVariableAutocomplete" aria-expanded="false" data-placeholder="본문을 입력하거나 Excel 셀을 복사해 붙여넣으세요."></div>
             <div id="templateVariableAutocomplete" class="variable-autocomplete" role="listbox" aria-label="사용 가능한 명단 변수" hidden></div>
             <textarea id="mailBodyTemplate" hidden></textarea>
@@ -1133,11 +1130,7 @@
       <div class="dialog-body">
         <input id="mailEditPersonId" type="hidden">
         <div class="form-grid two"><label class="form-field">받는 사람<input id="mailEditRecipient" readonly></label><label class="form-field">제목<input id="mailEditSubject" required aria-autocomplete="list" aria-controls="templateVariableAutocomplete" aria-expanded="false"></label></div>
-        <div class="rich-toolbar" data-editor-toolbar="mailEditBody" role="toolbar" aria-label="개인 메일 서식">
-          <button type="button" data-rich-command="bold" aria-label="굵게" aria-pressed="false"><strong aria-hidden="true">B</strong></button><button type="button" data-rich-command="italic" aria-label="기울임" aria-pressed="false"><em aria-hidden="true">I</em></button><button type="button" data-rich-command="underline" aria-label="밑줄" aria-pressed="false"><u aria-hidden="true">U</u></button>
-          <button type="button" data-rich-command="insertUnorderedList">목록</button><button type="button" data-rich-command="removeFormat">서식 지우기</button>
-          <label>글자색 <input type="color" value="#202124" data-rich-color="foreColor"></label><label>배경색 <input type="color" value="#fff2cc" data-rich-color="hiliteColor"></label>
-        </div>
+        <div data-mail-compose-tools="mailEditBody"></div>
         <div id="mailEditBody" class="rich-editor tall" contenteditable="true" role="textbox" aria-multiline="true" aria-label="개인 메일 본문" aria-autocomplete="list" aria-controls="templateVariableAutocomplete" aria-expanded="false"></div>
         <div class="template-variable-panel compact-variable-panel"><div class="template-variable-heading"><strong>받는 사람마다 바뀌는 항목</strong><small>클릭하면 이 사람의 메일에 삽입됩니다.</small></div><div id="mailEditVariablePalette" class="template-variable-palette"></div><div id="mailEditTokenStatus" class="template-token-status"></div></div>
         <p id="mailEditStatus" class="field-help"></p>
@@ -1230,6 +1223,7 @@
   <script src="extension-core.js"></script>
   <script src="workspace-core.js"></script>
   <script src="operations-core.js"></script>
+  <script src="mail-table-editor.js"></script>
   <script src="external-progress.js"></script>
   <script src="extensions/project-calendar/calendar-core.js"></script>
   <script src="extensions/project-calendar/session-scheduler-core.js"></script>

@@ -30,6 +30,7 @@ global.chrome = {
 };
 
 let remoteStatus = 'scheduled';
+let richBodyVersion = 1;
 global.fetch = async (url, options = {}) => {
   if (String(url).endsWith('/gmail/v1/users/me/profile')) {
     return { ok: true, status: 200, text: async () => JSON.stringify({ emailAddress: senderEmail }) };
@@ -37,7 +38,7 @@ global.fetch = async (url, options = {}) => {
   assert.match(String(url), /^https:\/\/script\.google\.com\//);
   const request = JSON.parse(options.body);
   scriptRequests.push(request);
-  if (request.action === 'health') return response({ senderEmail, triggerReady: true, deliveryPolicyVersion: 3, sendIntervalMs: 5000, configurableSendInterval: true });
+  if (request.action === 'health') return response({ senderEmail, triggerReady: true, deliveryPolicyVersion: 3, richBodyVersion, sendIntervalMs: 5000, configurableSendInterval: true });
   if (request.action === 'enqueue') return response(remoteJob(request.job));
   if (request.action === 'status') return response({ jobs: [remoteJob({ id: request.jobIds[0], name: '온라인 테스트', senderEmail, scheduledAt: '2030-01-01T00:00:00.000Z', items: [{ id: 'item-1', email: 'to@example.com', subject: '제목', body: '본문', variables: {} }] })], checkedAt: new Date().toISOString() });
   if (request.action === 'cancel') { remoteStatus = 'canceled'; return response(remoteJob({ id: request.jobId, name: '온라인 테스트', senderEmail, scheduledAt: '2030-01-01T00:00:00.000Z', items: [{ id: 'item-1', email: 'to@example.com', subject: '제목', body: '본문', variables: {} }] })); }
@@ -74,21 +75,31 @@ function send(message) {
   assert.equal(health.ok, true);
   assert.equal(health.data.triggerReady, true);
 
-  const enqueued = await send({
+  const request = {
     type: 'enqueue-mail-batch',
     payload: {
       name: '온라인 테스트', method: '예약 발송', senderEmail, scheduledAt: '2030-01-01T00:00:00.000Z',
       sendIntervalMs: 10000,
       attachments: [], subjectTemplate: '제목', bodyTemplate: '본문', postscriptTemplate: '',
-      items: [{ id: 'item-1', email: 'to@example.com', subject: '제목', body: '본문', variables: {} }]
+      items: [{ id: 'item-1', email: 'to@example.com', subject: '제목', body: '본문', variables: {}, bodyHtml: '<table><tr><td>12</td></tr></table><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL9sAAAAASUVORK5CYII=">' }]
     }
-  });
+  };
+  richBodyVersion = 0;
+  const incompatible = await send(request);
+  assert.equal(incompatible.ok, false);
+  assert.equal(scriptRequests.filter((entry) => entry.action === 'enqueue').length, 0);
+  richBodyVersion = 1;
+  const enqueued = await send(request);
   assert.equal(enqueued.ok, true);
   assert.equal(enqueued.data.schedulerMode, 'online');
   assert.equal(enqueued.data.sendIntervalMs, 10000);
   assert.equal(data.mailBatches[0].status, 'scheduled');
   assert.equal(alarmCreates, 0, 'online jobs must not be armed in the local alarm queue');
-  assert.deepEqual(scriptRequests.map((request) => request.action), ['health', 'health', 'enqueue']);
+  assert.deepEqual(scriptRequests.map((request) => request.action), ['health', 'health', 'health', 'enqueue']);
+  const wireJob = scriptRequests.find((entry) => entry.action === 'enqueue').job;
+  assert.match(wireJob.items[0].bodyHtml, /<table/);
+  assert.match(wireJob.items[0].bodyHtml, /cid:inline1/);
+  assert.equal(wireJob.inlineImages.length, 1);
   assert.equal(scriptRequests.find((request) => request.action === 'enqueue').job.sendIntervalMs, 10000);
 
   const synced = await send({ type: 'sync-online-mail-batches' });

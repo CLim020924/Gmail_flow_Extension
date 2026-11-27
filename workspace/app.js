@@ -5044,6 +5044,7 @@
 
   const RICH_TAGS = new Set(['A', 'B', 'BLOCKQUOTE', 'BR', 'COL', 'COLGROUP', 'DIV', 'EM', 'FONT', 'H1', 'H2', 'H3', 'H4', 'HR', 'I', 'LI', 'OL', 'P', 'SPAN', 'STRONG', 'SUB', 'SUP', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'U', 'UL']);
   const RICH_DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'BUTTON', 'LINK', 'META', 'SVG', 'MATH']);
+  const MAIL_IMAGE_URL = /^data:image\/(?:png|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$/i;
   const RICH_STYLES = new Set(['background', 'background-color', 'border', 'border-bottom', 'border-bottom-color', 'border-bottom-style', 'border-bottom-width', 'border-collapse', 'border-color', 'border-left', 'border-left-color', 'border-left-style', 'border-left-width', 'border-right', 'border-right-color', 'border-right-style', 'border-right-width', 'border-style', 'border-top', 'border-top-color', 'border-top-style', 'border-top-width', 'border-width', 'color', 'font-family', 'font-size', 'font-style', 'font-weight', 'height', 'line-height', 'margin', 'margin-bottom', 'margin-left', 'margin-right', 'margin-top', 'padding', 'padding-bottom', 'padding-left', 'padding-right', 'padding-top', 'text-align', 'text-decoration', 'vertical-align', 'white-space', 'width']);
 
   function applyClipboardClassStyles(doc) {
@@ -5071,13 +5072,31 @@
     const styles = [...raw.matchAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi)].map((match) => match[0]).join('');
     const marked = raw.match(/<!--\s*StartFragment\s*-->([\s\S]*?)<!--\s*EndFragment\s*-->/i)?.[1];
     const body = raw.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1];
-    const content = marked || body || raw;
+    const fragment = marked || body || raw;
+    const content = /<(?:tr|td|th|col)\b/i.test(fragment) && !/<table\b/i.test(fragment) ? `<table>${fragment}</table>` : fragment;
     const doc = new DOMParser().parseFromString(`${styles}<div id="cmoe-rich-root">${content}</div>`, 'text/html');
     applyClipboardClassStyles(doc);
     const root = doc.querySelector('#cmoe-rich-root');
     [...root.querySelectorAll('*')].reverse().forEach((node) => {
       if (RICH_DROP_TAGS.has(node.tagName)) { node.remove(); return; }
+      if (node.tagName === 'IMG') {
+        const src = node.getAttribute('src') || '';
+        if (src.length > 700000 || !MAIL_IMAGE_URL.test(src)) { node.remove(); return; }
+        const alt = (node.getAttribute('alt') || '본문 이미지').slice(0, 120);
+        [...node.attributes].forEach(({ name }) => node.removeAttribute(name));
+        node.setAttribute('src', src); node.setAttribute('alt', alt);
+        return;
+      }
       if (!RICH_TAGS.has(node.tagName)) { node.replaceWith(...node.childNodes); return; }
+      const align = node.getAttribute('align');
+      if (['left', 'center', 'right', 'justify'].includes(align)) node.style.textAlign = align;
+      if (node.tagName === 'FONT') {
+        const size = ['','10px','13px','16px','18px','24px','32px','48px'][Number(node.getAttribute('size'))];
+        if (size) node.style.fontSize = size;
+        const face = MailTableEditor.safeFontFace(node.getAttribute('face'));
+        if (face && !node.style.fontFamily) node.style.fontFamily = face;
+        if (node.hasAttribute('color')) node.style.color = node.getAttribute('color');
+      }
       [...node.attributes].forEach((attribute) => {
         const name = attribute.name.toLowerCase();
         if (name === 'style') { const cleaned = safeStyle(attribute.value); if (cleaned) node.setAttribute('style', cleaned); else node.removeAttribute(attribute.name); return; }
@@ -5117,10 +5136,96 @@
     await globalThis.workspaceDesktop.openProgram(targetId);
   }
 
+  function mountMailComposeTools(editor) {
+    const host = document.querySelector(`[data-mail-compose-tools="${editor.id}"]`);
+    host.className = 'mail-compose-tools';
+    host.innerHTML = `${MailTableEditor.ribbon('rich', editor.id)}
+      <div data-link-fields hidden><label>링크 주소 <input type="url" data-link-url placeholder="https://"></label> <button type="button" data-link-add>삽입</button></div>`;
+    const toolbar = host.querySelector('.rich-toolbar'); const more = toolbar.querySelector('details');
+    MailTableEditor.mount(editor, toolbar);
+    let range = null;
+    const capture = () => {
+      const selection = getSelection();
+      if (selection?.rangeCount && editor.contains(selection.getRangeAt(0).commonAncestorContainer)) range = selection.getRangeAt(0).cloneRange();
+    };
+    const restore = (saved = range) => {
+      editor.focus();
+      const selection = getSelection();
+      if (saved && editor.contains(saved.commonAncestorContainer)) { selection.removeAllRanges(); selection.addRange(saved); }
+      else selection.collapse(editor, editor.childNodes.length);
+    };
+    editor.addEventListener('focusout', capture);
+    editor.addEventListener('pointerup', capture);
+    editor.addEventListener('keyup', capture);
+    host.addEventListener('pointerdown', capture, true);
+    toolbar.addEventListener('mousedown', (event) => { if (event.target.closest('button')) event.preventDefault(); });
+    const applyFormat = (command, value = null) => {
+      restore(); MailTableEditor.applyTextCommand(command, value); capture(); syncRichToolbarState(editor); more.open = false;
+    };
+    MailTableEditor.bindFontPicker(toolbar, applyFormat);
+    toolbar.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-rich-command]'); if (!button) return;
+      const command = button.dataset.richCommand;
+      applyFormat(command, command === 'hiliteColor' ? toolbar.querySelector('[data-rich-color="hiliteColor"]').value : null);
+    });
+    toolbar.addEventListener('change', (event) => {
+      const command = event.target.dataset.richSelect || event.target.dataset.richColor;
+      if (!command) return;
+      const value = event.target.value;
+      applyFormat(command === 'alignment' ? value : command, command === 'alignment' ? null : value);
+      if (event.target.matches('select')) event.target.value = '';
+    });
+    const fields = host.querySelector('[data-link-fields]'); const urlInput = host.querySelector('[data-link-url]');
+    host.querySelector('[data-inline-link]').addEventListener('click', () => { fields.hidden = !fields.hidden; if (!fields.hidden) urlInput.focus(); });
+    host.querySelector('[data-link-add]').addEventListener('click', () => {
+      const url = urlInput.value.trim();
+      if (!/^(https?:\/\/|mailto:)[^\s<>]+$/i.test(url)) { showToast('https:// 또는 mailto: 링크를 입력해주세요.', 'error'); return; }
+      restore();
+      if (getSelection().isCollapsed) { const link = document.createElement('a'); link.href = url; link.textContent = url; document.execCommand('insertHTML', false, link.outerHTML); }
+      else document.execCommand('createLink', false, url);
+      fields.hidden = true; urlInput.value = '';
+    });
+    const insertImage = async (file) => {
+      const saved = range;
+      if (!file || !/^image\/(png|jpeg|gif)$/i.test(file.type) || file.size > 512 * 1024 || editor.querySelectorAll('img').length >= 3) {
+        showToast('본문 사진은 PNG·JPG·GIF, 한 장당 512KB까지 3장 넣을 수 있습니다.', 'error'); return;
+      }
+      const reader = new FileReader();
+      reader.addEventListener('load', () => {
+        if (!editor.getClientRects().length || !MAIL_IMAGE_URL.test(String(reader.result || '')) || editor.querySelectorAll('img').length >= 3) return;
+        const img = document.createElement('img'); img.src = reader.result; img.alt = file.name || '붙여넣은 이미지';
+        restore(saved); document.execCommand('insertHTML', false, img.outerHTML);
+      });
+      reader.readAsDataURL(file);
+    };
+    const fileInput = host.querySelector('[data-inline-file]');
+    host.querySelector('[data-inline-picture]').addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => { void insertImage(fileInput.files[0]); fileInput.value = ''; });
+    return (event) => {
+      const file = [...(event.clipboardData?.files || [])].find((item) => item.type.startsWith('image/'));
+      if (!file) return false;
+      capture(); void insertImage(file); return true;
+    };
+  }
+
   function bindRichEditor(editor) {
-    editor.addEventListener('paste', (event) => {
-      const html = event.clipboardData?.getData('text/html'); if (!html) return;
-      event.preventDefault(); document.execCommand('insertHTML', false, sanitizeRichHtml(html));
+    const pasteImage = mountMailComposeTools(editor);
+    editor.addEventListener('paste', async (event) => {
+      const html = event.clipboardData?.getData('text/html');
+      const table = /<(?:table|tr|td|th)[\s>]/i.test(html || '');
+      if (!table && pasteImage(event)) { event.preventDefault(); return; }
+      if (!html) return;
+      const plain = event.clipboardData?.getData('text/plain');
+      const selection = getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+      event.preventDefault();
+      let enhanced = '';
+      if (table && globalThis.workspaceDesktop?.recoverExcelMailPaste) {
+        try { enhanced = await globalThis.workspaceDesktop.recoverExcelMailPaste(html, plain); } catch (_) {}
+      }
+      if (document.activeElement !== editor) return;
+      if (range && editor.contains(range.commonAncestorContainer)) { selection.removeAllRanges(); selection.addRange(range); }
+      document.execCommand('insertHTML', false, sanitizeRichHtml(enhanced || html) || plainToHtml(plain));
     });
     editor.addEventListener('drop', (event) => event.preventDefault());
     ['focus', 'input', 'keyup', 'mouseup'].forEach((type) => editor.addEventListener(type, () => syncRichToolbarState(editor)));
@@ -7543,17 +7648,6 @@
     $('#scheduleExportExcel').addEventListener('click', () => $('#exportExcelButton').click());
     $$('[data-sheet-choice]').forEach((button) => button.addEventListener('click', () => resolveWorkbookSheet(null)));
     $('#sheetChoiceForm').addEventListener('submit', (event) => { event.preventDefault(); resolveWorkbookSheet({ index: Number($('#sheetChoiceSelect').value), mode: $('#sheetImportMode').value }); });
-    $$('[data-editor-toolbar]').forEach((toolbar) => {
-      toolbar.addEventListener('mousedown', (event) => { if (event.target.closest('button')) event.preventDefault(); });
-      toolbar.addEventListener('click', (event) => {
-        const button = event.target.closest('[data-rich-command]'); if (!button) return;
-        const editor = document.getElementById(toolbar.dataset.editorToolbar); editor.focus(); document.execCommand(button.dataset.richCommand, false, null); syncRichToolbarState(editor);
-      });
-      toolbar.addEventListener('input', (event) => {
-        const color = event.target.closest('[data-rich-color]'); if (!color) return;
-        const editor = document.getElementById(toolbar.dataset.editorToolbar); editor.focus(); document.execCommand(color.dataset.richColor, false, color.value); syncRichToolbarState(editor);
-      });
-    });
     $$('.nav-button').forEach((button) => button.addEventListener('click', () => navigate(button.dataset.nav)));
     const openNewProjectDialog = (templateId = 'template-blank') => { resetNewProjectForm(); renderNewProjectTemplates(templateId); openDialog('newProjectDialog'); };
     $$('[data-open-new-project]').forEach((button) => button.addEventListener('click', () => openNewProjectDialog()));

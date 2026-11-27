@@ -6,6 +6,10 @@ if (!globalThis.GmailFlowMailDeliveryPolicy) {
   if (typeof importScripts === 'function') importScripts('mail-delivery-policy.js');
   else if (typeof require === 'function') globalThis.GmailFlowMailDeliveryPolicy = require('./mail-delivery-policy.js');
 }
+if (!globalThis.GmailFlowCore) {
+  if (typeof importScripts === 'function') importScripts('core.js');
+  else if (typeof require === 'function') globalThis.GmailFlowCore = require('./core.js');
+}
 
 const BATCHES_KEY = 'mailBatches';
 const BATCH_CANCEL_REQUESTS_KEY = 'mailBatchCancelRequests';
@@ -513,6 +517,19 @@ function createRawMessage(item, attachments = []) {
   if (item.email) headers.push(`To: ${safeHeader(item.email)}`);
   headers.push(`Subject: ${encodeSubject(item.subject)}`);
   headers.push('MIME-Version: 1.0');
+  if (item.bodyHtml) {
+    const { html, images } = GmailFlowCore.splitInlineImages(item.bodyHtml, crypto.randomUUID());
+    const plain = ['Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', foldBase64(utf8Base64(item.body || ''))];
+    const multipart = (type, parts) => {
+      const boundary = `gmail-flow-${crypto.randomUUID()}`;
+      return [`Content-Type: multipart/${type}; boundary="${boundary}"`, '', ...parts.flatMap((part) => [`--${boundary}`, ...part]), `--${boundary}--`];
+    };
+    const htmlPart = ['Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', foldBase64(utf8Base64(html))];
+    const rich = images.length ? multipart('related', [htmlPart, ...images.map((image) => [`Content-Type: ${image.type}`, `Content-ID: <${image.id}>`, 'Content-Disposition: inline', 'Content-Transfer-Encoding: base64', '', foldBase64(image.data)])]) : htmlPart;
+    const alternative = multipart('alternative', [plain, rich]);
+    const parts = attachments.length ? multipart('mixed', [alternative, ...attachments.map((attachment) => [`Content-Type: ${safeHeader(attachment.type) || 'application/octet-stream'}`, `Content-Disposition: attachment; filename*=UTF-8''${encodeURIComponent(safeHeader(attachment.name))}`, 'Content-Transfer-Encoding: base64', '', foldBase64(attachment.data)])]) : alternative;
+    return base64Url([...headers, ...parts].join('\r\n'));
+  }
   if (!attachments.length) {
     headers.push('Content-Type: text/plain; charset="UTF-8"');
     headers.push('Content-Transfer-Encoding: base64');
@@ -597,6 +614,7 @@ async function updateDraftBatch(batchId, payload = {}) {
 
   const subjectTemplate = String(payload.subjectTemplate || '');
   const bodyTemplate = String(payload.bodyTemplate || '');
+  const bodyHtmlTemplate = String(payload.bodyHtmlTemplate || '');
   const postscriptTemplate = String(payload.postscriptTemplate || '');
   const attachments = normalizeAttachments(payload.attachments);
   const oldAttachments = Array.isArray(batch.attachments) ? batch.attachments : [];
@@ -616,6 +634,7 @@ async function updateDraftBatch(batchId, payload = {}) {
   for (const item of candidates) {
     const nextItem = {
       ...item,
+      bodyHtml: GmailFlowCore.renderRichMail(bodyHtmlTemplate, item.variables || {}, postscriptTemplate),
       subject: renderTemplate(subjectTemplate, item.variables),
       body: [renderTemplate(bodyTemplate, item.variables).trim(), renderTemplate(postscriptTemplate, item.variables).trim()].filter(Boolean).join('\n\n')
     };
@@ -626,6 +645,7 @@ async function updateDraftBatch(batchId, payload = {}) {
       });
       item.subject = nextItem.subject;
       item.body = nextItem.body;
+      item.bodyHtml = nextItem.bodyHtml;
       item.messageId = draft.message?.id || item.messageId || '';
       item.threadId = draft.message?.threadId || item.threadId || '';
       item.externalDraftState = 'synced';
@@ -658,6 +678,7 @@ async function updateDraftBatch(batchId, payload = {}) {
 
   batch.subjectTemplate = subjectTemplate;
   batch.bodyTemplate = bodyTemplate;
+  batch.bodyHtmlTemplate = bodyHtmlTemplate;
   batch.postscriptTemplate = postscriptTemplate;
   batch.attachments = attachments;
   batch.updatedAt = nowIso();
@@ -1039,6 +1060,7 @@ async function enqueueLocalBatch(payload) {
       attachments,
       subjectTemplate: String(payload.subjectTemplate ?? payload.subject ?? ''),
       bodyTemplate: String(payload.bodyTemplate ?? ''),
+      bodyHtmlTemplate: String(payload.bodyHtmlTemplate ?? ''),
       postscriptTemplate: String(payload.postscriptTemplate ?? ''),
       label: payload.method === '즉시 발송' ? '' : String(payload.label || '').trim(),
       scheduleLabel: payload.method === '예약 발송' && payload.scheduledAt
@@ -1086,6 +1108,7 @@ function mergeOnlineBatch(localBatch, remoteBatch) {
     attachments: localBatch?.attachments || [],
     subjectTemplate: localBatch?.subjectTemplate || '',
     bodyTemplate: localBatch?.bodyTemplate || '',
+    bodyHtmlTemplate: localBatch?.bodyHtmlTemplate || '',
     postscriptTemplate: localBatch?.postscriptTemplate || ''
   };
 }
@@ -1095,7 +1118,20 @@ async function enqueueOnlineBatch(payload) {
   const config = await getOnlineSchedulerConfig();
   GmailFlowOnlineScheduler.validateConfig(config);
   if (!config.verifiedAt) throw new Error('설정에서 온라인 예약 발송 연결 테스트를 먼저 완료해주세요.');
-  assertOnlineDeliveryPolicy(await requestOnlineScheduler('health', {}, config));
+  const health = assertOnlineDeliveryPolicy(await requestOnlineScheduler('health', {}, config));
+  const rich = payload.items.some((item) => item.bodyHtml);
+  if (rich && health.richBodyVersion !== 1) throw new Error('서식 예약 발송을 지원하는 Apps Script로 갱신하고 연결 테스트를 다시 실행해주세요.');
+  const inlineImages = new Map();
+  const items = rich ? payload.items.map((item) => {
+    const { html, images } = GmailFlowCore.splitInlineImages(item.bodyHtml);
+    let bodyHtml = html;
+    for (const image of images) {
+      const key = `${image.type}:${image.data}`;
+      if (!inlineImages.has(key)) inlineImages.set(key, { ...image, id: `inline${inlineImages.size + 1}` });
+      bodyHtml = bodyHtml.replace(`src="cid:${image.id}"`, `src="cid:${inlineImages.get(key).id}"`);
+    }
+    return { ...item, bodyHtml };
+  }) : payload.items;
   const attachments = normalizeAttachments(payload?.attachments);
   const createdAt = nowIso();
   const jobId = crypto.randomUUID();
@@ -1107,7 +1143,8 @@ async function enqueueOnlineBatch(payload) {
       scheduledAt: payload.scheduledAt,
       sendIntervalMs: GmailFlowMailDeliveryPolicy.normalizeSendIntervalMs(payload.sendIntervalMs),
       attachments,
-      items: payload.items
+      items,
+      ...(rich ? { inlineImages: [...inlineImages.values()] } : {})
     }
   }, config);
   const localDetails = {
@@ -1122,6 +1159,7 @@ async function enqueueOnlineBatch(payload) {
     attachments,
     subjectTemplate: String(payload.subjectTemplate ?? payload.subject ?? ''),
     bodyTemplate: String(payload.bodyTemplate ?? ''),
+    bodyHtmlTemplate: String(payload.bodyHtmlTemplate ?? ''),
     postscriptTemplate: String(payload.postscriptTemplate ?? '')
   };
   const batch = mergeOnlineBatch(localDetails, remoteBatch);
@@ -1279,5 +1317,5 @@ chrome.runtime.onStartup.addListener(() => restoreMailQueueSchedule().catch(cons
 chrome.runtime.onInstalled.addListener(() => restoreMailQueueSchedule().catch(console.error));
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { fetchAndReadWithTimeout, networkTimeoutError, normalizeAttachments };
+  module.exports = { createRawMessage, fetchAndReadWithTimeout, networkTimeoutError, normalizeAttachments };
 }

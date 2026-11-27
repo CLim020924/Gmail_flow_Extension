@@ -125,6 +125,47 @@
     return { valid: errors.length === 0, errors, rows, emailColumns, variableNames, normalizedLabel: labelResult.normalized };
   }
 
+  const escapeMailText = (text) => String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  function recoverExcelClipboardHtml(clipboard, fragment, plainText = '') {
+    if (typeof fragment !== 'string' || !/<(?:tr|td)\b/i.test(fragment) || fragment.length > 524288) return '';
+    const normalize = (value) => value.trim().replace(/\r\n/g, '\n');
+    const nativeFragment = normalize(clipboard.readHTML());
+    const text = typeof plainText === 'string' && plainText.length < 524288 ? normalize(plainText) : '';
+    if (!nativeFragment || !/<(?:tr|td)\b/i.test(nativeFragment)) return '';
+    if (!normalize(fragment).includes(nativeFragment) && !(text && text === normalize(clipboard.readText()))) return '';
+    const raw = clipboard.readBuffer('HTML Format');
+    if (raw.length > 1048576) return '';
+    const html = raw.toString('utf8');
+    if (!/urn:schemas-microsoft-com:office:excel|mso-number-format/i.test(html)) return '';
+    // Return only the declarations, not clipboard file locations or extra document content.
+    return [...html.matchAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi)].map((match) => match[0]).join('') + nativeFragment;
+  }
+  const inlineImagePattern = /^data:(image\/(png|jpeg|gif));base64,([A-Za-z0-9+/]+={0,2})$/i;
+  function renderRichMail(template, variables, postscript) {
+    if (!template) return '';
+    const html = String(template).split(/(<[^>]*>)/g).map((part, index) => index % 2 ? part : part.replace(VARIABLE_PATTERN, (token, name) => {
+      const key = cleanText(name.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'"));
+      return Object.prototype.hasOwnProperty.call(variables, key) ? escapeMailText(variables[key]).replace(/\r?\n/g, '<br>') : token;
+    })).join('');
+    return html + (cleanText(postscript) ? '<br><br>' + escapeMailText(renderText(postscript, variables)).replace(/\r?\n/g, '<br>') : '');
+  }
+  function splitInlineImages(value, prefix = 'gmail-flow') {
+    const html = String(value || '');
+    if (html.length > 2300000) throw new Error('서식 본문이 너무 큽니다.');
+    const images = [];
+    const rewritten = html.replace(/<img\b[^>]*>/gi, (tag) => {
+      const match = (tag.match(/\ssrc="([^"]*)"/i)?.[1] || '').match(inlineImagePattern);
+      if (!match || match[3].length > 699052 || images.length >= 3) throw new Error('본문 이미지는 PNG·JPG·GIF로 한 장당 512KB, 최대 3장까지 넣을 수 있습니다.');
+      const [, type, ext, data] = match;
+      if (data.length % 4 !== 0 || data.length * 3 / 4 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) > 512 * 1024 ||
+          !({ png: /^iVBORw0KGgo/, jpeg: /^\/9j\//, gif: /^R0lGOD(?:dh|lh)/ }[ext.toLowerCase()]).test(data)) throw new Error('본문 이미지 데이터가 올바르지 않습니다.');
+      const id = `${prefix}-${images.length + 1}`;
+      images.push({ id, type: type.toLowerCase(), data, name: `inline-${images.length + 1}.${ext.toLowerCase()}` });
+      return `<img src="cid:${id}" alt="본문 이미지" style="max-width:100%;height:auto">`;
+    });
+    return { html: rewritten, images };
+  }
+
   function createWorkItems(input) {
     const validation = validateCompose(input);
     const emailColumn = validation.emailColumns[0];
@@ -139,7 +180,8 @@
         email,
         variables,
         subject: renderText(input.subject, variables),
-        body: renderText(bodyTemplate, variables)
+        body: renderText(bodyTemplate, variables),
+        ...(input.bodyHtml ? { bodyHtml: renderRichMail(input.bodyHtml, variables, input.postscript) } : {})
       };
     });
 
@@ -155,7 +197,8 @@
         email: '',
         variables: { ...blankVariables },
         subject: renderText(input.subject, blankVariables),
-        body: renderText(bodyTemplate, blankVariables)
+        body: renderText(bodyTemplate, blankVariables),
+        ...(input.bodyHtml ? { bodyHtml: renderRichMail(input.bodyHtml, blankVariables, input.postscript) } : {})
       });
     }
     return { validation, items };
@@ -332,7 +375,7 @@
     return mergeStorageValue(baseline, localValue, latestValue);
   }
 
-  const api = { activeRows, createReviewApprovalSet, createSyncRevisionTracker, createVariableMap, createWorkItems, extractVariables, getVariableNames, isValidEmail, mergeCloudStorageValue, normalizeCloudStorageValue, renderText, reviewApprovalState, validateCompose, validateLabel };
+  const api = { activeRows, createReviewApprovalSet, createSyncRevisionTracker, createVariableMap, createWorkItems, escapeMailText, extractVariables, getVariableNames, isValidEmail, mergeCloudStorageValue, normalizeCloudStorageValue, recoverExcelClipboardHtml, renderRichMail, renderText, reviewApprovalState, splitInlineImages, validateCompose, validateLabel };
   globalScope.GmailFlowCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

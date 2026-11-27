@@ -97,6 +97,7 @@ function health_() {
     deliveryPolicyVersion: GF_CONFIG.deliveryPolicyVersion,
     sendIntervalMs: GF_CONFIG.defaultSendIntervalMs,
     configurableSendInterval: true,
+    richBodyVersion: 1,
     checkedAt: new Date().toISOString()
   };
 }
@@ -114,6 +115,20 @@ function enqueueJob_(job) {
     }
     const createdDraftIds = [];
     const attachments = decodeAttachments_(job.attachments || []);
+    const inlineBlobs = {};
+    const inlineImages = job.inlineImages || [];
+    if (!Array.isArray(inlineImages) || inlineImages.length > 3) throw serviceError_('INVALID_INLINE_IMAGE', '본문 사진은 3장까지만 등록할 수 있습니다.');
+    inlineImages.forEach(function(image, index) {
+      const id = String(image.id || '');
+      const data = String(image.data || '');
+      const type = String(image.type || '');
+      if (id !== 'inline' + (index + 1) || !/^image\/(png|jpeg|gif)$/.test(type) || data.length > 699052 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+        throw serviceError_('INVALID_INLINE_IMAGE', '본문 이미지 데이터가 올바르지 않습니다.');
+      }
+      const bytes = Utilities.base64Decode(data);
+      if (bytes.length > 512 * 1024) throw serviceError_('INVALID_INLINE_IMAGE', '본문 사진은 한 장당 512KB 이하여야 합니다.');
+      inlineBlobs[id] = Utilities.newBlob(bytes, type, 'inline-' + (index + 1));
+    });
     const stored = {
       id: String(job.id), name: String(job.name || '예약 발송'), method: '예약 발송',
       senderEmail: String(job.senderEmail || ownerEmail), scheduledAt: new Date(job.scheduledAt).toISOString(),
@@ -123,7 +138,20 @@ function enqueueJob_(job) {
     };
     try {
       (job.items || []).forEach(function(item, index) {
-        const draft = GmailApp.createDraft(String(item.email || '').trim(), String(item.subject || ''), String(item.body || ''), { attachments: attachments });
+        const options = { attachments: attachments };
+        if (item.bodyHtml) {
+          const references = String(item.bodyHtml).match(/src="cid:inline[1-3]"/g) || [];
+          options.htmlBody = String(item.bodyHtml);
+          if (references.length) {
+            options.inlineImages = {};
+            references.forEach(function(reference) {
+              const id = reference.slice(9, -1);
+              if (!inlineBlobs[id]) throw serviceError_('INVALID_INLINE_IMAGE', '연결된 본문 사진이 없습니다.');
+              options.inlineImages[id] = inlineBlobs[id];
+            });
+          }
+        }
+        const draft = GmailApp.createDraft(String(item.email || '').trim(), String(item.subject || ''), String(item.body || ''), options);
         createdDraftIds.push(draft.getId());
         stored.items.push({
           id: String(item.id || (job.id + '-' + (index + 1))), email: String(item.email || ''),

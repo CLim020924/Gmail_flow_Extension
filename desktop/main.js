@@ -201,6 +201,15 @@ async function openGoogleUrl(url) {
 }
 
 function registerIpc() {
+  ipcMain.handle('mail:installed-fonts', (event) => {
+    const page = require('node:url').pathToFileURL(path.join(__dirname, '..', 'popup.html')).href;
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || event.senderFrame.url.split(/[?#]/, 1)[0] !== page) return [];
+    return require('./installed-fonts').listInstalledFonts();
+  });
+  ipcMain.handle('gmail-flow:recover-excel-paste', (event, fragment, plain) => {
+    if (event.sender !== mainWindow?.webContents || !mainWindow.isFocused()) return '';
+    return require('../core.js').recoverExcelClipboardHtml(require('electron').clipboard, fragment, plain);
+  });
   ipcMain.handle('storage:get', (_event, keys) => storage.get(keys));
   ipcMain.handle('storage:set', (_event, values) => storage.set(values));
   ipcMain.handle('runtime:message', (_event, message) => dispatchRuntimeMessage(message));

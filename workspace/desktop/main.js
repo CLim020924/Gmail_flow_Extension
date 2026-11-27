@@ -1085,6 +1085,19 @@ function createWindow() {
 }
 
 function registerIpc() {
+  ipcMain.handle('mail:installed-fonts', (event) => {
+    if (!gmailFlowHost || !BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame) return [];
+    const { pathToFileURL } = require('node:url');
+    const pages = [path.join(__dirname, '..', 'index.html'), gmailFlowHost.pagePath].map((file) => pathToFileURL(file).href);
+    if (!pages.includes(event.senderFrame.url.split(/[?#]/, 1)[0])) return [];
+    return require(path.join(gmailFlowHost.rootPath, 'desktop', 'installed-fonts.js')).listInstalledFonts();
+  });
+  ipcMain.handle('workspace:recover-excel-mail-paste', (event, fragment, plain) => {
+    if (!gmailFlowHost || !BrowserWindow.fromWebContents(event.sender)?.isFocused()) return '';
+    const page = require('node:url').pathToFileURL(path.join(__dirname, '..', 'index.html')).href;
+    if (event.senderFrame?.url?.split(/[?#]/, 1)[0] !== page) return '';
+    return require(path.join(gmailFlowHost.rootPath, 'core.js')).recoverExcelClipboardHtml(require('electron').clipboard, fragment, plain);
+  });
   ipcMain.handle('workspace:guide-mode', (event, active) => setGuideModeOwner(event, Boolean(active)));
   ipcMain.handle('workspace:load', () => storage.get('workspaceState', null));
   ipcMain.handle('workspace:save', (event, incoming) => {
@@ -2578,13 +2591,68 @@ app.whenReady().then(async () => {
             document.querySelector('#mailSubjectTemplate').dispatchEvent(new Event('input', { bubbles: true }));
             assert([...document.querySelectorAll('#templateTokenStatus .variable-chip.valid')].some((item) => item.textContent === '{전화번호}') && document.querySelector('#templateTokenStatus .variable-chip.invalid')?.textContent === '{없는컬럼}', 'template column token validation');
             mailEditor.focus(); document.execCommand('selectAll', false, null);
+            const fontPicker = document.querySelector('[data-mail-compose-tools="mailBodyEditor"] [data-mail-font-name]');
+            assert(fontPicker.list.options.length >= 70, 'Workspace ribbon offers common Korean and Latin fonts');
+            if (globalThis.workspaceDesktop.listInstalledFonts) {
+              const installed = await globalThis.workspaceDesktop.listInstalledFonts();
+              const localExample = installed.find((family) => /^[A-Za-z][A-Za-z0-9 ]+$/.test(family) && !/^(Arial|Calibri|Segoe UI|Tahoma|Verdana)$/i.test(family) && /^A/.test(family));
+              assert(installed.length > 0, 'Windows enumerates installed font families');
+              if (localExample) await waitFor(() => [...fontPicker.list.options].some(({value}) => value === localExample), 'Installed font family appears without typing');
+            }
+            fontPicker.focus(); fontPicker.value = '나눔명조';
+            fontPicker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            assert(mailEditor.innerHTML.includes('나눔명조') && mailEditor.innerHTML.includes('serif'), 'selected Workspace text gets the named font with serif fallback');
+            mailEditor.focus(); document.execCommand('selectAll', false, null);
             const transfer = new DataTransfer(); transfer.setData('text/html', '<html><head><style>.xl65{background-color:#ffff00;font-weight:bold;border:1px solid #777}</style></head><body><!--StartFragment--><table><tr><td class="xl65" onclick="alert(1)">Excel 셀</td></tr></table><script>alert(2)</script><!--EndFragment--></body></html>');
             mailEditor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
+            await waitFor(() => Boolean(mailEditor.querySelector('table')), 'rich table paste after clipboard inspection');
             assert(mailEditor.querySelector('table') && mailEditor.querySelector('td')?.style.backgroundColor && !mailEditor.querySelector('script') && !mailEditor.querySelector('[onclick]') && !mailEditor.textContent.includes('alert(2)'), 'rich paste should keep table/class styles and remove unsafe content: ' + mailEditor.innerHTML);
+            const tools = document.querySelector('[data-mail-compose-tools="mailBodyEditor"]');
+            const toolbar = tools.querySelector('.rich-toolbar');
+            assert(toolbar.getBoundingClientRect().height > 0 && tools.nextElementSibling === mailEditor, 'compose format bar is visible directly above the body');
+            const checkHighlight = (editor, parent, command) => {
+              editor.focus();
+              const range = document.createRange(); range.setStart(parent.firstChild, 0); range.setEnd(parent.firstChild, 5);
+              getSelection().removeAllRanges(); getSelection().addRange(range);
+              command.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); command.focus(); command.click();
+              assert([...parent.querySelectorAll('span')].some((node) => node.style.backgroundColor && node.textContent === 'Excel') && parent.textContent === 'Excel 셀', 'highlight changes only the selected characters: ' + parent.innerHTML);
+            };
+            const excelCell = mailEditor.querySelector('td');
+            const excelStyle = excelCell.getAttribute('style');
+            const excelBorder = getComputedStyle(excelCell).borderTop;
+            checkHighlight(mailEditor, excelCell, toolbar.querySelector('[data-rich-command="hiliteColor"]'));
+            assert(excelCell.getAttribute('style') === excelStyle && getComputedStyle(excelCell).borderTop === excelBorder, 'text highlight leaves the pasted cell color and border untouched');
+            document.execCommand('undo');
+            assert(!mailEditor.querySelector('td span[style]'), 'highlight can be undone without removing the Excel cell');
+            const cellRange = document.createRange(); cellRange.selectNodeContents(mailEditor.querySelector('td'));
+            getSelection().removeAllRanges(); getSelection().addRange(cellRange);
+            const size = toolbar.querySelector('[data-rich-select="fontSize"]');
+            size.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+            size.value = '4'; size.dispatchEvent(new Event('change', { bubbles: true }));
+            assert(mailEditor.querySelector('font[size="4"]'), 'font size applies to the selected text');
+            toolbar.querySelector('[data-mail-table-toggle]').click();
+            mailEditor.querySelector('td').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+            toolbar.querySelector('[data-cell-fill]').value = '#a7f3d0';
+            toolbar.querySelector('[data-cell-action="fill"]').click();
+            assert(mailEditor.querySelector('td')?.style.backgroundColor === 'rgb(167, 243, 208)' && mailEditor.querySelector('font[size="4"]'), 'cell fill keeps the table and text formatting: ' + mailEditor.innerHTML);
+            toolbar.querySelector('[data-cell-width]').value = '3';
+            toolbar.querySelector('[data-cell-action="border"]').click();
+            assert(mailEditor.querySelector('td')?.style.borderTopWidth === '3px', 'cell border is editable after changing the fill');
+            toolbar.querySelector('[data-mail-table-toggle]').click();
+            const pngData = atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL9sAAAAASUVORK5CYII=');
+            const picture = new DataTransfer();
+            picture.items.add(new File([Uint8Array.from(pngData, (char) => char.charCodeAt(0))], 'chart.png', { type: 'image/png' }));
+            getSelection().collapse(mailEditor, mailEditor.childNodes.length);
+            mailEditor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: picture, bubbles: true, cancelable: true }));
+            await waitFor(() => Boolean(mailEditor.querySelector('img[src^="data:image/png"]')), 'inline chart paste');
             document.querySelector('#prepareMailPackage').click();
             await waitFor(() => document.querySelectorAll('[data-mail-edit]').length === 3, 'mail preview');
             document.querySelector('[data-mail-edit]').click();
             await waitFor(() => document.querySelector('#mailEditDialog').open, 'personal mail editor');
+            const editBody = document.querySelector('#mailEditBody');
+            const editTools = document.querySelector('[data-mail-compose-tools="mailEditBody"]');
+            assert(editTools.nextElementSibling === editBody && editTools.getBoundingClientRect().height > 0, 'personal draft tools visible above the body');
+            checkHighlight(editBody, editBody.querySelector('td font') || editBody.querySelector('td'), editTools.querySelector('[data-rich-command="hiliteColor"]'));
             document.querySelector('#mailEditSubject').value += ' 개인수정'; document.querySelector('#mailEditSubject').focus(); document.querySelector('#mailEditSubject').dispatchEvent(new Event('input', { bubbles: true }));
             await globalThis.flushWorkspaceEdits();
             const flushedPersonalMailState = await globalThis.workspaceDesktop.loadState(); const flushedPersonalMailProject = flushedPersonalMailState.projects.find((project) => project.id === flushedPersonalMailState.activeProjectId);
@@ -2596,7 +2664,10 @@ app.whenReady().then(async () => {
             const projectA = persisted.projects.find((project) => project.name === 'Smoke Project A');
             assert(projectA.data.people.length === 3 && projectA.data.slots.length === 2 && projectA.data.workItems.length === 1, 'operational project data, including the added multi-day event, persisted: ' + JSON.stringify({ people: projectA.data.people.length, slots: projectA.data.slots.length, workItems: projectA.data.workItems.length }));
             assert(projectA.data.communication.bodyHtmlTemplate.includes('<table') && !projectA.data.communication.bodyHtmlTemplate.includes('<script'), 'safe rich mail template persisted');
+            assert(projectA.data.communication.bodyHtmlTemplate.includes('font-size:18px') && projectA.data.communication.bodyHtmlTemplate.includes('data:image/png;base64,'), 'size and inline chart persist with the rich template');
+            assert(projectA.data.communication.bodyHtmlTemplate.includes('167, 243, 208') && projectA.data.communication.bodyHtmlTemplate.includes('3px solid') && !projectA.data.communication.bodyHtmlTemplate.includes('data-mail-cell-picked'), 'cell styling persists without editor selection metadata');
             assert(Object.keys(projectA.data.communication.mailEdits).length === 1, 'personal mail edit persisted');
+            assert(/background-color:[^;"<>]+[;" ]/.test(Object.values(projectA.data.communication.mailEdits)[0].bodyHtml) && /<span[^>]*background-color/.test(Object.values(projectA.data.communication.mailEdits)[0].bodyHtml), 'selection highlight persists in the saved personal draft');
             document.querySelector('[data-nav="dashboard"]').click();
             document.querySelector('[data-workflow-open="gmailFlow"]').click();
             await waitFor(() => document.querySelector('#page-gmailFlow').classList.contains('active'), 'gmail capture page');
@@ -3636,6 +3707,75 @@ app.whenReady().then(async () => {
           })()
         `);
         if (!Object.values(standaloneResult).every(Boolean)) throw new Error(`Standalone Gmail Flow smoke failed: ${JSON.stringify(standaloneResult)}`);
+        const verifyFlowFormatting = () => standalone.webContents.executeJavaScript(`(async () => { try {
+          const assert = (condition, label) => { if (!condition) throw new Error('Gmail Flow formatting: ' + label); };
+          const highlight = (id) => {
+            const field = document.getElementById(id);
+            const editor = flowRichEditors.get(id).editor;
+            const tools = field.previousElementSibling;
+            const button = tools.querySelector('[data-flow-command="hiliteColor"]');
+            assert(button.getBoundingClientRect().height > 0 && tools.getBoundingClientRect().bottom <= (field.hidden ? editor : field).getBoundingClientRect().top + 1, id + ' toolbar above body');
+            if (!field.hidden) { field.focus(); const start = field.value.indexOf('강조'); field.setSelectionRange(start, start + 2); }
+            else {
+              editor.focus(); const range = document.createRange(); range.setStart(editor.firstChild, 0); range.setEnd(editor.firstChild, 2);
+              getSelection().removeAllRanges(); getSelection().addRange(range);
+            }
+            button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); button.focus(); button.click();
+            const ink = [...editor.querySelectorAll('span')].find((span) => span.style.backgroundColor);
+            assert(ink?.textContent === '강조' && editor.innerText.includes('유지') && flowRichBody(id).includes('background-color'), id + ' highlights and serializes only the selected Korean text: ' + editor.innerHTML);
+          };
+          setFlowRichBody('body', '첫 줄\\n강조 유지', '');
+          highlight('body');
+          document.execCommand('undo');
+          assert(!flowRichBody('body').includes('background-color') && flowRichEditors.get('body').editor.innerText.includes('강조 유지'), 'undo restores the original body');
+          setFlowRichBody('body', '', '');
+          document.querySelector('#draftEditDialog').showModal();
+          setFlowRichBody('draftEditBody', '강조 유지', '강조 유지');
+          highlight('draftEditBody');
+          const savedDraft = flowRichBody('draftEditBody');
+          setFlowRichBody('draftEditBody', '강조 유지', savedDraft);
+          assert(flowRichEditors.get('draftEditBody').editor.querySelector('span')?.textContent === '강조', 'saved highlight reopens in the draft editor');
+          const draft = flowRichEditors.get('draftEditBody').editor;
+          const draftFont = document.querySelector('#draftEditBody').previousElementSibling.querySelector('[data-mail-font-name]');
+          assert(Array.from(draftFont.list.options).some(({value}) => value === 'Pretendard') && Array.from(draftFont.list.options).some(({value}) => value === 'Calibri'), 'Korean and Latin font suggestions appear in draft editing');
+          draft.focus();
+          const chosen = document.createRange(); chosen.selectNodeContents(draft.querySelector('span'));
+          getSelection().removeAllRanges(); getSelection().addRange(chosen);
+          draftFont.focus(); draftFont.value = '사용자 시험 글꼴';
+          draftFont.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', bubbles: true }));
+          draftFont.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+          const customDraft = flowRichBody('draftEditBody');
+          const savedFont = new DOMParser().parseFromString(customDraft, 'text/html').querySelector('font, span[style*="font-family"]');
+          assert(savedFont?.textContent === '강조' && /사용자 시험 글꼴/.test(savedFont.style.fontFamily) && /sans-serif/.test(savedFont.style.fontFamily), 'custom Korean font is saved only for the selected text, with a fallback: ' + customDraft);
+          setFlowRichBody('draftEditBody', '강조 유지', customDraft);
+          assert(flowRichBody('draftEditBody').includes('사용자 시험 글꼴'), 'custom font survives loading the saved draft again');
+          document.querySelector('#closeDraftEdit').click();
+          setFlowRichBody('draftEditBody', '', '');
+          setFlowRichBody('body', '주차 응답 수 상태', '<table><tbody><tr><th style="background:#264b70;color:white;width:85px">주차</th><th style="background:#264b70;color:white;width:100px">응답 수</th><th style="background:#264b70;color:white;width:120px">상태</th></tr><tr><td>1주차</td><td>12</td><td>집계 완료</td></tr><tr><td>2주차</td><td>19</td><td>집계 완료</td></tr><tr><td>3주차</td><td>15</td><td>집계 완료</td></tr></tbody></table>');
+          const editor = flowRichEditors.get('body').editor;
+          const tools = document.querySelector('[data-flow-tools]');
+          const mode = tools.querySelector('[data-mail-table-toggle]');
+          const cell = (row, col) => editor.querySelector('table').rows[row].cells[col];
+          const pick = (node, shiftKey = false) => {
+            node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, shiftKey }));
+            node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
+          };
+          const apply = (name) => tools.querySelector('[data-cell-action="' + name + '"]').click();
+          mode.click(); pick(cell(1,1)); pick(cell(2,1), true);
+          assert(tools.querySelector('[data-cell-status]').textContent === '2개 셀 선택', 'Excel-style shift range selects two cells');
+          apply('right'); apply('bottom'); apply('wrap');
+          assert([cell(1,1), cell(2,1)].every(({style}) => style.textAlign === 'right' && style.verticalAlign === 'bottom' && style.whiteSpace === 'normal'), 'alignment and wrap affect only the selected cells');
+          apply('merge');
+          assert(cell(1,1).rowSpan === 2 && cell(1,1).textContent === '1219' && cell(1,1).style.textAlign === 'center' && cell(2,1).textContent === '집계 완료' && flowRichBody('body').includes('rowspan="2"'), 'merge preserves both values, neighboring cells and serialized row span');
+          mode.click(); editor.focus(); document.execCommand('undo');
+          assert(cell(1,1).textContent === '12' && cell(2,1).textContent === '19', 'undo restores original cells');
+          mode.click(); pick(cell(1,1)); pick(cell(2,1), true);
+          tools.querySelector('[data-cell-fill]').value = '#a7f3d0'; apply('fill');
+          tools.querySelector('[data-cell-ink]').value = '#7030a0'; tools.querySelector('[data-cell-width]').value = '3'; apply('border');
+          editor.parentElement.scrollIntoView({ block: 'center' });
+          await flushWorkspaceSave();
+          return null;
+        } catch (error) { return error.message; } })()`);
         const disconnectedCleanFlush = await standalone.webContents.executeJavaScript(`(async () => {
           const previousMode = state.dataStorageMode; const previousEmail = state.connectedEmail; const previousContextRevision = cloudSyncContextRevision;
           try {
@@ -3657,6 +3797,11 @@ app.whenReady().then(async () => {
           }
         })()`);
         if (disconnectedCleanFlush !== true) throw new Error('Drive close flush did not preserve clean, locally-saved pending, and mode-switch states.');
+        const formattingError = await verifyFlowFormatting();
+        if (formattingError) throw new Error(formattingError);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await captureSmokePreview(standalone.webContents, 'gmail-flow-editor-ribbon-cells.png', 'Gmail Flow ribbon and table controls');
+        await standalone.webContents.executeJavaScript(`(async () => { setFlowRichBody('body', '', ''); await flushWorkspaceSave(); })()`);
         await new Promise((resolve) => setTimeout(resolve, 600));
         await captureSmokePreview(standalone.webContents, 'cmoe-workspace-standalone-smoke.png', 'Workspace smoke preview');
         const gmailRosterResult = await standalone.webContents.executeJavaScript(`(async () => {

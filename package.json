@@ -30,6 +30,8 @@
       "core.js",
       "popup.html",
       "popup.js",
+      "workspace/mail-table-editor.js",
+      "workspace/mail-editor-ribbon.css",
       "styles.css",
       "desktop-shim.js",
       "desktop/**/*",
