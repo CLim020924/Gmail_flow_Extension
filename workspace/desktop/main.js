@@ -2601,7 +2601,7 @@ app.whenReady().then(async () => {
             }
             fontPicker.focus(); fontPicker.value = '나눔명조';
             fontPicker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-            assert(mailEditor.innerHTML.includes('나눔명조') && mailEditor.innerHTML.includes('serif'), 'selected Workspace text gets the named font with serif fallback');
+            assert(mailEditor.innerHTML.includes('나눔명조') && mailEditor.innerHTML.includes('serif'), 'selected Workspace text gets the named font with serif fallback: ' + mailEditor.innerHTML);
             mailEditor.focus(); document.execCommand('selectAll', false, null);
             const transfer = new DataTransfer(); transfer.setData('text/html', '<html><head><style>.xl65{background-color:#ffff00;font-weight:bold;border:1px solid #777}</style></head><body><!--StartFragment--><table><tr><td class="xl65" onclick="alert(1)">Excel 셀</td></tr></table><script>alert(2)</script><!--EndFragment--></body></html>');
             mailEditor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
@@ -2626,15 +2626,15 @@ app.whenReady().then(async () => {
             assert(!mailEditor.querySelector('td span[style]'), 'highlight can be undone without removing the Excel cell');
             const cellRange = document.createRange(); cellRange.selectNodeContents(mailEditor.querySelector('td'));
             getSelection().removeAllRanges(); getSelection().addRange(cellRange);
-            const size = toolbar.querySelector('[data-rich-select="fontSize"]');
+            const size = toolbar.querySelector('[data-mail-font-size]');
             size.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-            size.value = '4'; size.dispatchEvent(new Event('change', { bubbles: true }));
-            assert(mailEditor.querySelector('font[size="4"]'), 'font size applies to the selected text');
+            size.focus(); size.value = '17.5'; size.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            assert(mailEditor.querySelector('font[style*="17.5pt"]'), 'custom font size applies to the selected text: ' + mailEditor.innerHTML);
             toolbar.querySelector('[data-mail-table-toggle]').click();
             mailEditor.querySelector('td').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
             toolbar.querySelector('[data-cell-fill]').value = '#a7f3d0';
             toolbar.querySelector('[data-cell-action="fill"]').click();
-            assert(mailEditor.querySelector('td')?.style.backgroundColor === 'rgb(167, 243, 208)' && mailEditor.querySelector('font[size="4"]'), 'cell fill keeps the table and text formatting: ' + mailEditor.innerHTML);
+            assert(mailEditor.querySelector('td')?.style.backgroundColor === 'rgb(167, 243, 208)' && mailEditor.querySelector('font[style*="17.5pt"]'), 'cell fill keeps the table and text formatting: ' + mailEditor.innerHTML);
             toolbar.querySelector('[data-cell-width]').value = '3';
             toolbar.querySelector('[data-cell-action="border"]').click();
             assert(mailEditor.querySelector('td')?.style.borderTopWidth === '3px', 'cell border is editable after changing the fill');
@@ -2645,6 +2645,12 @@ app.whenReady().then(async () => {
             getSelection().collapse(mailEditor, mailEditor.childNodes.length);
             mailEditor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: picture, bubbles: true, cancelable: true }));
             await waitFor(() => Boolean(mailEditor.querySelector('img[src^="data:image/png"]')), 'inline chart paste');
+            mailEditor.querySelector('img').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+            const objectPanel = tools.parentElement.querySelector('.mail-object-panel');
+            objectPanel.querySelector('[data-object-width]').value = '240';
+            objectPanel.querySelector('[data-object-action="object-size"]').click();
+            assert(mailEditor.querySelector('img')?.getAttribute('width') === '240', 'photo settings resize the image and keep its aspect ratio');
+            objectPanel.querySelector('[data-object-close]').click();
             document.querySelector('#prepareMailPackage').click();
             await waitFor(() => document.querySelectorAll('[data-mail-edit]').length === 3, 'mail preview');
             document.querySelector('[data-mail-edit]').click();
@@ -2664,7 +2670,7 @@ app.whenReady().then(async () => {
             const projectA = persisted.projects.find((project) => project.name === 'Smoke Project A');
             assert(projectA.data.people.length === 3 && projectA.data.slots.length === 2 && projectA.data.workItems.length === 1, 'operational project data, including the added multi-day event, persisted: ' + JSON.stringify({ people: projectA.data.people.length, slots: projectA.data.slots.length, workItems: projectA.data.workItems.length }));
             assert(projectA.data.communication.bodyHtmlTemplate.includes('<table') && !projectA.data.communication.bodyHtmlTemplate.includes('<script'), 'safe rich mail template persisted');
-            assert(projectA.data.communication.bodyHtmlTemplate.includes('font-size:18px') && projectA.data.communication.bodyHtmlTemplate.includes('data:image/png;base64,'), 'size and inline chart persist with the rich template');
+            assert(projectA.data.communication.bodyHtmlTemplate.includes('font-size:17.5pt') && /<img[^>]*width="240"/.test(projectA.data.communication.bodyHtmlTemplate), 'exact font and resized chart persist with the rich template');
             assert(projectA.data.communication.bodyHtmlTemplate.includes('167, 243, 208') && projectA.data.communication.bodyHtmlTemplate.includes('3px solid') && !projectA.data.communication.bodyHtmlTemplate.includes('data-mail-cell-picked'), 'cell styling persists without editor selection metadata');
             assert(Object.keys(projectA.data.communication.mailEdits).length === 1, 'personal mail edit persisted');
             assert(/background-color:[^;"<>]+[;" ]/.test(Object.values(projectA.data.communication.mailEdits)[0].bodyHtml) && /<span[^>]*background-color/.test(Object.values(projectA.data.communication.mailEdits)[0].bodyHtml), 'selection highlight persists in the saved personal draft');
@@ -3801,7 +3807,35 @@ app.whenReady().then(async () => {
         if (formattingError) throw new Error(formattingError);
         await new Promise((resolve) => setTimeout(resolve, 300));
         await captureSmokePreview(standalone.webContents, 'gmail-flow-editor-ribbon-cells.png', 'Gmail Flow ribbon and table controls');
-        await standalone.webContents.executeJavaScript(`(async () => { setFlowRichBody('body', '', ''); await flushWorkspaceSave(); })()`);
+        const objectError = await standalone.webContents.executeJavaScript(`(async () => { try {
+          const assert = (test, title) => { if (!test) throw new Error(title); };
+          setFlowRichBody('body', '', '');
+          const backup = document.querySelector('#body'); const host = backup.previousElementSibling;
+          const editor = flowRichEditors.get('body').editor; const table = () => editor.querySelector('table');
+          const menu = host.querySelector('.mail-object-panel');
+          const click = (key) => menu.querySelector('[data-object-' + key + ']').click();
+          const apply = (key) => click('action="' + key + '"');
+          const number = (key, value) => { menu.querySelector('[data-object-' + key + ']').value = String(value); };
+          host.querySelector('[data-mail-object-insert]').click();
+          assert(!menu.querySelector('[data-object-new]').hidden, 'table insertion asks for rows and columns');
+          number('rows', 2); number('columns', 3); click('create');
+          assert(table()?.rows.length === 2 && table().rows[0].cells.length === 3, '2×3 table inserted at the body caret');
+          table().rows[0].cells[0].textContent = '보존할 셀';
+          table().rows[0].cells[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true }));
+          apply('add-row'); apply('add-column');
+          assert(table().rows.length === 3 && table().rows[0].cells.length === 4 && table().textContent.includes('보존할 셀'), 'rows and columns added without losing text: ' + editor.innerHTML + ' / ' + menu.querySelector('[data-object-status]').textContent);
+          number('row-height', 42); apply('row-size'); number('column-width', 105); apply('column-size');
+          assert(table().rows[0].style.height === '42px' && table().rows[0].cells[0].style.width === '105px', 'row and column dimensions set individually');
+          table().rows[1].cells[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true }));
+          apply('delete-row'); apply('delete-column');
+          assert(table().rows.length === 2 && table().rows[0].cells.length === 3 && table().textContent.includes('보존할 셀'), 'selected row and column removed');
+          number('width', 345); number('height', 110); apply('object-size');
+          assert(table().style.width === '345px' && table().style.height === '110px' && flowRichBody('body').includes('table-layout'), 'whole-table dimensions survive serialization');
+          click('close');
+          setFlowRichBody('body', '', ''); await flushWorkspaceSave();
+          return null;
+        } catch (error) { return error.message; } })()`);
+        if (objectError) throw new Error('Mail object tools: ' + objectError);
         await new Promise((resolve) => setTimeout(resolve, 600));
         await captureSmokePreview(standalone.webContents, 'cmoe-workspace-standalone-smoke.png', 'Workspace smoke preview');
         const gmailRosterResult = await standalone.webContents.executeJavaScript(`(async () => {

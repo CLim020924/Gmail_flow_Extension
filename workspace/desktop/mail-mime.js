@@ -24,7 +24,9 @@ function mimeDraft({ to, subject, body, bodyHtml }) {
       if (!valid || bytes.length > 512 * 1024) return '';
       const id = `${crypto.randomBytes(16).toString('hex')}@cmoe-workspace`;
       images.push({ id, type, bytes });
-      return `<img src="cid:${id}" alt="본문 이미지" style="max-width:100%;height:auto">`;
+      const width = Number(tag.match(/\swidth="(\d{1,4})"/i)?.[1]);
+      const sized = Number.isInteger(width) && width >= 30 && width <= 1600;
+      return `<img src="cid:${id}" alt="본문 이미지"${sized ? ` width="${width}"` : ''} style="${sized ? `width:${width}px;` : ''}max-width:100%;height:auto">`;
     });
   const related = `cmoe-related-${crypto.randomBytes(16).toString('hex')}`;
   const fold = (buffer) => (buffer.toString('base64').match(/.{1,76}/g) || []).join('\r\n');

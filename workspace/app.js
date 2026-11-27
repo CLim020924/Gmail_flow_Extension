@@ -5046,6 +5046,7 @@
   const RICH_DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'INPUT', 'BUTTON', 'LINK', 'META', 'SVG', 'MATH']);
   const MAIL_IMAGE_URL = /^data:image\/(?:png|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$/i;
   const RICH_STYLES = new Set(['background', 'background-color', 'border', 'border-bottom', 'border-bottom-color', 'border-bottom-style', 'border-bottom-width', 'border-collapse', 'border-color', 'border-left', 'border-left-color', 'border-left-style', 'border-left-width', 'border-right', 'border-right-color', 'border-right-style', 'border-right-width', 'border-style', 'border-top', 'border-top-color', 'border-top-style', 'border-top-width', 'border-width', 'color', 'font-family', 'font-size', 'font-style', 'font-weight', 'height', 'line-height', 'margin', 'margin-bottom', 'margin-left', 'margin-right', 'margin-top', 'padding', 'padding-bottom', 'padding-left', 'padding-right', 'padding-top', 'text-align', 'text-decoration', 'vertical-align', 'white-space', 'width']);
+  RICH_STYLES.add('table-layout');
 
   function applyClipboardClassStyles(doc) {
     const rules = new Map();
@@ -5077,14 +5078,17 @@
     const doc = new DOMParser().parseFromString(`${styles}<div id="cmoe-rich-root">${content}</div>`, 'text/html');
     applyClipboardClassStyles(doc);
     const root = doc.querySelector('#cmoe-rich-root');
+    MailTableEditor.stripSizeCarets(root);
     [...root.querySelectorAll('*')].reverse().forEach((node) => {
       if (RICH_DROP_TAGS.has(node.tagName)) { node.remove(); return; }
       if (node.tagName === 'IMG') {
         const src = node.getAttribute('src') || '';
         if (src.length > 700000 || !MAIL_IMAGE_URL.test(src)) { node.remove(); return; }
         const alt = (node.getAttribute('alt') || '본문 이미지').slice(0, 120);
+        const width = Number(node.getAttribute('width'));
         [...node.attributes].forEach(({ name }) => node.removeAttribute(name));
         node.setAttribute('src', src); node.setAttribute('alt', alt);
+        if (Number.isInteger(width) && width >= 30 && width <= 1600) { node.setAttribute('width', String(width)); node.style.width = `${width}px`; node.style.height = 'auto'; node.style.maxWidth = '100%'; }
         return;
       }
       if (!RICH_TAGS.has(node.tagName)) { node.replaceWith(...node.childNodes); return; }
@@ -5154,6 +5158,7 @@
       if (saved && editor.contains(saved.commonAncestorContainer)) { selection.removeAllRanges(); selection.addRange(saved); }
       else selection.collapse(editor, editor.childNodes.length);
     };
+    MailTableEditor.installObjectTools(editor, toolbar, { capture, restore });
     editor.addEventListener('focusout', capture);
     editor.addEventListener('pointerup', capture);
     editor.addEventListener('keyup', capture);

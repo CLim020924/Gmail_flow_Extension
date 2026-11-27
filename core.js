@@ -161,7 +161,9 @@
           !({ png: /^iVBORw0KGgo/, jpeg: /^\/9j\//, gif: /^R0lGOD(?:dh|lh)/ }[ext.toLowerCase()]).test(data)) throw new Error('본문 이미지 데이터가 올바르지 않습니다.');
       const id = `${prefix}-${images.length + 1}`;
       images.push({ id, type: type.toLowerCase(), data, name: `inline-${images.length + 1}.${ext.toLowerCase()}` });
-      return `<img src="cid:${id}" alt="본문 이미지" style="max-width:100%;height:auto">`;
+      const width = Number(tag.match(/\swidth="(\d{1,4})"/i)?.[1]);
+      const sized = Number.isInteger(width) && width >= 30 && width <= 1600;
+      return `<img src="cid:${id}" alt="본문 이미지"${sized ? ` width="${width}"` : ''} style="${sized ? `width:${width}px;` : ''}max-width:100%;height:auto">`;
     });
     return { html: rewritten, images };
   }

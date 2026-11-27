@@ -512,6 +512,7 @@ function sanitizeFlowMailHtml(value) {
   const template = document.createElement('template');
   const fragment = source.match(/<!--\s*StartFragment\s*-->([\s\S]*?)<!--\s*EndFragment\s*-->/i)?.[1] || source.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1] || source;
   template.innerHTML = /<(?:tr|td|th|col)\b/i.test(fragment) && !/<table\b/i.test(fragment) ? `<table>${fragment}</table>` : fragment;
+  MailTableEditor.stripSizeCarets(template.content);
   const tags = new Set('A B BLOCKQUOTE BR COL COLGROUP DIV EM FONT H1 H2 H3 H4 HR I LI OL P S SPAN STRIKE STRONG SUB SUP TABLE TBODY TD TFOOT TH THEAD TR U UL IMG'.split(' '));
   const discard = new Set('SCRIPT STYLE IFRAME OBJECT EMBED FORM SVG MATH TEMPLATE NOSCRIPT'.split(' '));
   let imageCount = 0;
@@ -523,10 +524,13 @@ function sanitizeFlowMailHtml(value) {
     if (node.tagName === 'IMG') {
       const src = attrs.src || '';
       if (src.length > 699080 || !/^data:image\/(png|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(src) || imageCount >= 3) { node.remove(); continue; }
-      imageCount++; node.setAttribute('src', src); node.setAttribute('alt', '본문 이미지'); continue;
+      imageCount++; node.setAttribute('src', src); node.setAttribute('alt', '본문 이미지');
+      const width = Number(attrs.width);
+      if (Number.isInteger(width) && width >= 30 && width <= 1600) { node.setAttribute('width', String(width)); node.style.width = `${width}px`; node.style.height = 'auto'; node.style.maxWidth = '100%'; }
+      continue;
     }
     const ink = (attrs.class || '').split(/\s+/).map((name) => styles.get(name) || '').join(';') + ';' + (attrs.style || '');
-    const style = ink.split(';').filter((rule) => /^(?:color|background(?:-color)?|font-(?:family|size|style|weight)|border(?:-[\w-]+)?|text-align|text-decoration|vertical-align|width|height|padding(?:-[\w-]+)?|white-space|margin(?:-[\w-]+)?|line-height)\s*:[^<>{}]+$/i.test(rule.trim()) && !/url\s*\(|expression\s*\(|[\\@]/i.test(rule));
+    const style = ink.split(';').filter((rule) => /^(?:color|background(?:-color)?|font-(?:family|size|style|weight)|border(?:-[\w-]+)?|text-align|text-decoration|vertical-align|width|height|table-layout|padding(?:-[\w-]+)?|white-space|margin(?:-[\w-]+)?|line-height)\s*:[^<>{}]+$/i.test(rule.trim()) && !/url\s*\(|expression\s*\(|[\\@]/i.test(rule));
     if (style.length) node.setAttribute('style', style.join(';'));
     if (/^(left|right|center|justify)$/i.test(attrs.align || '')) node.style.textAlign = attrs.align;
     for (const key of ['colspan','rowspan']) if (/^\d{1,3}$/.test(attrs[key] || '')) node.setAttribute(key, attrs[key]);
@@ -594,11 +598,13 @@ function mountFlowRichBody(id) {
     field.hidden = true; editor.hidden = false;
   };
   const update = () => {
-    field.value = editor.innerText || (editor.querySelector('img') ? '[본문 이미지]' : '');
+    const plain = editor.querySelector('[data-mail-size-caret]') ? editor.innerText.replace(/\u200b/g, '') : editor.innerText;
+    field.value = plain || (editor.querySelector('img') ? '[본문 이미지]' : '');
     field.dispatchEvent(new Event('input', { bubbles: true }));
   };
+  const objectTools = MailTableEditor.installObjectTools(editor, toolbar, { capture, restore: () => { enable(); restore(); } });
   const controller = { editor, get active() { return !editor.hidden; }, load(html) {
-    revision++; range = null; more.open = false; linkFields.hidden = true; tableTools.reset();
+    revision++; range = null; more.open = false; linkFields.hidden = true; tableTools.reset(); objectTools.reset();
     field.hidden = Boolean(html); editor.hidden = !html;
     editor.innerHTML = sanitizeFlowMailHtml(html);
   }, insert(text) { enable(); restore(); document.execCommand('insertText', false, text); capture(); } };
