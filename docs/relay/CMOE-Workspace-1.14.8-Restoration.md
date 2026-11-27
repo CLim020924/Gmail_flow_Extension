@@ -361,3 +361,9 @@
 - E2E: 운영과 분리된 `kr.co.cmoe.workspace.update-test`에서 1.15.47 → 1.15.52 차등 업데이트. 메인/Gmail Flow/문서 편집 창 3개에서 정상 종료, 새 파일의 버전, 자동 재실행, 합성 데이터 marker, 백업, 두 바로가기 대상을 확인했다. 운영 앱 설치는 변경하지 않았다.
 - 소스 `b597324`; 배포 Release `CLim020924/cresero-downloads:cmoe-workspace-v1.15.52`; 사이트 소스 `0f75382`, `cresero-main` Worker `71be6e13-764a-46da-b80a-3a3cefbc211b`. 최신 Notebook/LinkSave 다운로드를 유지했다.
 - 설치 파일 111,770,180 bytes, SHA-256 `42B711B649F07454205963A0A8D3F3A327B7C0FFF26957E6F2FCF1A4347B1C96`, FileVersion/ProductVersion 1.15.52, Authenticode `NotSigned`. blockmap 118,636 bytes. 공개 Cresero 다운로드 전체를 다시 받아 SHA-256과 표준 피드 SHA-512가 모두 일치하고 Range 206이며 구버전 1.15.51 blockmap도 그대로 열리는 것을 확인했다.
+
+## 1.15.53 글자 크기와 표·사진 작업
+
+- 글자 크기 직접 입력, 숫자로 표 삽입, 표·사진 이동·크기 조절, 행·열 추가/삭제 및 각 크기 설정을 배포했다. 메일 본문 순서 안에서 이동하며 개체 가로 정렬은 포함하지 않았다.
+- 운영과 분리된 설치형 1.15.52 → 1.15.53에서 업데이트, 자동 재실행과 합성 데이터 표식 보존 확인. 공개 다운로드와 피드의 SHA-256/SHA-512 및 Range 206이 일치하고, 구/신 blockmap 응답 확인. 설치 파일 111,779,823 bytes, SHA-256 `EF8BDC306C437095FB8239D80DB0C77E2B9CFE8DD22E562C7E1B6592FFDC3054`, Authenticode `NotSigned`.
+- 앱 소스 `1fc7fd9`, 배포 `CLim020924/cresero-downloads:cmoe-workspace-v1.15.53`, 사이트 소스 `1c5fe13`, `cresero-main` Worker `41760911-27ca-4685-be46-7a4a2b29a3f6`. 새 기능을 포함한 실메일 재전송은 하지 않았다.
