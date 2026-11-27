@@ -354,3 +354,10 @@
 - 동일 통합문서 두 시트에서 이름+전화번호+메일 복합 연결, B 응답 필터, 통합 이메일, A/B 선택 열 순서를 실제 결과 XLSX로 검증했다. 전체 Node 시험, preflight, 11개 가이드·215단계 Electron UI 스모크, ASAR 포함 검사를 통과했다.
 - 설치형: `workspace/desktop-dist/CMOE-Workspace-Setup-1.15.51-Windows.exe`, 111,731,569 bytes, SHA-256 `9B907BC49A45858225C5F4C28A0D5F18D2F7DE38D1652E088ED2ABF44C3B3926`, FileVersion/ProductVersion 1.15.51, NotSigned. blockmap 118,309 bytes, `latest.yml` size·SHA-512 일치.
 - GitHub 소스·배포 자산 Release `cmoe-workspace-v1.15.51`과 Cresero Worker `033fd83a-1117-4613-9da2-d975de2e68b9`를 공개했다. `update.json`, `updater/latest.yml`, 다운로드 페이지가 모두 1.15.51을 제공하며 공개 설치 파일 전체 재다운로드의 크기·SHA-256이 로컬 원본과 일치했다. 공개 blockmap은 118,309 bytes, 변경 안내는 1,421 bytes, 온라인 설정 ZIP은 8,659 bytes다.
+
+## 1.15.52 메일 편집 리본 및 설치 글꼴 자동 조회
+
+- 이전 1.15.51 이후 작성/초안 수정용 서식 리본, 실제 Excel 표·사진 붙여넣기, 표 셀 편집 및 Windows 설치 글꼴 자동 목록을 배포했다. 글꼴 이름만 로컬에서 조회한다. Google Apps Script 운영 배포는 변경하지 않았으므로 새 서식 예약 발송은 갱신된 설정 묶음으로 사용자가 배포해야 한다.
+- E2E: 운영과 분리된 `kr.co.cmoe.workspace.update-test`에서 1.15.47 → 1.15.52 차등 업데이트. 메인/Gmail Flow/문서 편집 창 3개에서 정상 종료, 새 파일의 버전, 자동 재실행, 합성 데이터 marker, 백업, 두 바로가기 대상을 확인했다. 운영 앱 설치는 변경하지 않았다.
+- 소스 `b597324`; 배포 Release `CLim020924/cresero-downloads:cmoe-workspace-v1.15.52`; 사이트 소스 `0f75382`, `cresero-main` Worker `71be6e13-764a-46da-b80a-3a3cefbc211b`. 최신 Notebook/LinkSave 다운로드를 유지했다.
+- 설치 파일 111,770,180 bytes, SHA-256 `42B711B649F07454205963A0A8D3F3A327B7C0FFF26957E6F2FCF1A4347B1C96`, FileVersion/ProductVersion 1.15.52, Authenticode `NotSigned`. blockmap 118,636 bytes. 공개 Cresero 다운로드 전체를 다시 받아 SHA-256과 표준 피드 SHA-512가 모두 일치하고 Range 206이며 구버전 1.15.51 blockmap도 그대로 열리는 것을 확인했다.
