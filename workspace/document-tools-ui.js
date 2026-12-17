@@ -23,6 +23,10 @@
     availability: null,
     preparationPlan: null,
     requiredFonts: [],
+    fontMode: 'strict',
+    fontMapping: new Map(),
+    installedFonts: null,
+    fontPreview: null,
     fontReports: [],
     inspectionUnavailable: [],
     requiresPreview: false,
@@ -764,10 +768,61 @@
     if (conversionHasSourceMismatch()) return false;
     if (converter.routeChecking) return false;
     if (conversionRunningDependencies().length) return false;
-    if (converter.requiredFonts.length) return false;
+    if (converter.fontMode === 'automatic' && converter.targetExtension === 'pdf') {
+      return !!availability && !(availability.nativeMissingDependencies || availability.missingDependencies || []).length;
+    }
+    if (converter.requiredFonts.length) {
+      return converter.fontMode === 'substitute' && allowsFontSubstitution()
+        && !(converter.availability?.missingDependencies || converter.availability?.missing || []).length
+        && !converter.inspectionUnavailable.length
+        && converter.requiredFonts.every((font) => converter.fontMapping.get(font));
+    }
     if (!availability) return Boolean(converter.capabilities?.engine);
     if (availability.ready === true || availability.available === true) return true;
     return availability.blocked === false;
+  }
+
+  function allowsFontSubstitution() {
+    return converter.targetExtension === 'pdf' && converter.files.length > 0
+      && converter.files.every((file) => ['docx', 'pptx', 'xlsx', 'hwpx'].includes(normalizeDocumentExtension(file.extension || file.name)));
+  }
+
+  function renderFontConversionOptions() {
+    const area = $('#documentFontModes'); const mode = $('#documentFontMode'); const list = $('#documentFontMapping');
+    area.hidden = !converter.files.length || converter.targetExtension !== 'pdf';
+    const supported = allowsFontSubstitution();
+    const manualAvailable = supported && converter.requiredFonts.length > 0 && !converter.inspectionUnavailable.length;
+    mode.querySelector('[value="substitute"]').disabled = !manualAvailable;
+    if (area.hidden || converter.fontMode === 'substitute' && !manualAvailable) converter.fontMode = 'strict';
+    mode.value = converter.fontMode; mode.disabled = converter.running;
+    const active = !area.hidden && manualAvailable && converter.fontMode === 'substitute';
+    list.hidden = !active;
+    $('#documentFontModeHint').textContent = converter.fontMode === 'automatic'
+      ? '원본 프로그램이 사용 가능한 글꼴을 자동으로 선택합니다. 실제 대체 글꼴 이름은 확인되지 않을 수 있습니다.'
+      : active ? '설치된 글꼴을 선택하세요. 오른쪽 예시와 전체 PDF 미리보기를 확인한 뒤 저장합니다.'
+        : '원본과 같은 글꼴이 준비되어야 변환합니다.';
+    const fonts = converter.installedFonts || [];
+    const signature = JSON.stringify([converter.requiredFonts, fonts]);
+    if (active && list.dataset.signature !== signature) {
+      list.dataset.signature = signature;
+      const missing = new Set(converter.requiredFonts.map((name) => name.trim().normalize('NFKC').toLowerCase()));
+      const available = fonts.filter((name) => !missing.has(name.trim().normalize('NFKC').toLowerCase()));
+      list.replaceChildren(...converter.requiredFonts.map((name) => {
+        const row = element('label', 'document-font-map-row'); row.append(element('strong', '', name + ' → '));
+        const select = element('select'); select.dataset.replaceFont = name;
+        select.setAttribute('aria-label', name + ' 대체 글꼴');
+        const none = element('option', '', available.length ? '설치된 글꼴 선택' : '설치 글꼴 목록 확인 중 또는 사용 불가'); none.value = ''; select.append(none);
+        for (const family of available) { const item = element('option', '', family); item.value = family; select.append(item); }
+        select.value = converter.fontMapping.get(name) || '';
+        const sample = element('span', 'document-font-sample', '한글 Aa 123'); sample.style.fontFamily = select.value ? JSON.stringify(select.value) : '';
+        row.append(select, sample); return row;
+      }));
+    }
+    for (const select of $$('select', list)) select.disabled = converter.running;
+    const preview = converter.fontPreview;
+    $('#documentFontPreviewReview').hidden = !preview;
+    if (preview) $('#documentFontPreviewStatus').textContent = `${preview.tokens.length}개 중 ${preview.opened.size}개 미리보기 열림. 본문·줄바꿈·페이지를 확인하고 저장하세요.`;
+    $('#saveDocumentFontPreview').disabled = !preview || converter.running || preview.opened.size !== preview.tokens.length;
   }
 
   function conversionRunningDependencies() {
@@ -960,6 +1015,12 @@
       return;
     }
     if (conversionIsReady()) {
+      if (converter.fontMode === 'automatic' || converter.fontMode === 'substitute' && converter.requiredFonts.length) {
+        badge.className = 'engine-badge ready'; setEngineBadgeText(badge, '대체 글꼴 미리보기 가능');
+        notice.replaceChildren(element('strong', '', converter.fontMode === 'automatic' ? '자동 대체로 PDF 미리보기를 만듭니다.' : '선택한 대체 글꼴로 PDF 미리보기를 만듭니다.'), document.createTextNode(' 원본 문서 및 결과 폴더는 미리보기 동안 바뀌지 않습니다.'));
+        card.hidden = true;
+        return;
+      }
       badge.className = `engine-badge ${converter.requiresPreview ? 'limited' : 'ready'}`;
       setEngineBadgeText(badge, converter.requiresPreview ? `${label} 결과 확인 필요` : `${label} 준비 완료`);
       notice.replaceChildren(
@@ -1396,7 +1457,10 @@
   }
 
   function setConverterResultPending() {
-    converter.files.forEach((file) => { file.status = 'pending'; file.error = ''; file.outputName = ''; file.outputFileToken = ''; file.validation = null; file.engine = ''; });
+    const pending = converter.fontPreview;
+    converter.fontPreview = null;
+    if (pending) void api().discardDocumentFontPreview(pending.id).catch(() => {});
+    converter.files.forEach((file) => { file.status = 'pending'; file.error = ''; file.outputName = ''; file.outputFileToken = ''; file.validation = null; file.engine = ''; file.fontChanges = []; file.autoFontReview = null; });
     $('#pptxPdfProgress').hidden = true; $('#pptxPdfProgress').value = 0; $('#openPptxPdfOutput').hidden = true;
   }
 
@@ -1409,6 +1473,13 @@
       const extension = normalizeDocumentExtension(file.extension || file.name);
       const detail = [extension ? `.${extension.toUpperCase()}` : '', formatBytes(file.bytes), file.engine ? `${file.engine} 사용` : ''].filter(Boolean).join(' · ');
       copy.append(element('strong', '', file.name), element('small', '', detail));
+      if (file.fontChanges?.length) copy.append(element('small', '', file.fontChanges.map(({ from, to }) => `${from} → ${to}`).join(' · ')));
+      if (file.autoFontReview) {
+        const { missingFonts, inspectionUnavailable } = file.autoFontReview;
+        copy.append(element('small', '', missingFonts.length
+          ? `자동 대체 대상: ${missingFonts.join(' · ')} · 실제 적용 글꼴은 확인되지 않음`
+          : inspectionUnavailable ? '원본 글꼴을 확인할 수 없어 문서 프로그램의 자동 대체를 사용했습니다.' : '문서 프로그램의 자동 글꼴 처리 사용'));
+      }
       const statusText = converterFileStatus(file);
       const status = element('span', `document-file-status ${file.status || ''}`, statusText); status.title = statusText;
       const actions = element('div', 'document-file-actions');
@@ -1429,6 +1500,7 @@
   }
 
   function updateConverterReady() {
+    renderFontConversionOptions();
     const hasEngine = conversionIsReady();
     const ready = converter.files.length && converter.targetExtension && converter.outputToken && hasEngine && !converter.running && !converter.preparing;
     const run = $('#runPptxPdf'); const cancel = $('#cancelPptxPdf');
@@ -1436,8 +1508,9 @@
     const actionLabel = converter.files.length && converter.targetExtension
       ? `${sourceLabel} ${converter.files.length}개를 ${shortFormatLabel(converter.targetExtension)}로 변환`
       : '일괄 변환';
-    run.disabled = !ready; run.textContent = converter.running ? '변환 중…' : actionLabel;
-    cancel.hidden = !converter.running; cancel.disabled = converter.cancelling; cancel.textContent = converter.cancelling ? '중단 요청됨…' : '변환 중단';
+    const moreFonts = converter.requiredFonts.length && converter.fontMode === 'substitute';
+    run.disabled = !ready || Boolean(converter.fontPreview); run.textContent = converter.running ? '변환 중…' : converter.fontMode === 'automatic' ? '자동 대체로 PDF 미리보기 만들기' : moreFonts ? '대체 글꼴 PDF 미리보기 만들기' : actionLabel;
+    cancel.hidden = !converter.running || Boolean(converter.fontPreview); cancel.disabled = converter.cancelling; cancel.textContent = converter.cancelling ? '중단 요청됨…' : '변환 중단';
     if (converter.running) {
       if (converter.cancelling) {
         $('#pptxPdfRunTitle').textContent = '변환을 안전하게 중단하는 중';
@@ -1457,7 +1530,11 @@
       : !converter.outputToken
       ? '결과를 저장할 폴더를 선택해주세요.'
       : !hasEngine
-      ? '위의 준비 버튼을 누르면 필요한 구성요소를 자동으로 준비하거나 공식 설치 화면으로 이어집니다.'
+      ? moreFonts && !converter.requiredFonts.every((font) => converter.fontMapping.get(font))
+        ? '누락된 글꼴마다 설치된 대체 글꼴을 선택해주세요.'
+        : '위의 준비 버튼을 누르면 필요한 구성요소를 자동으로 준비하거나 공식 설치 화면으로 이어집니다.'
+      : converter.fontMode === 'automatic'
+      ? '원본을 수정하지 않고 먼저 임시 PDF를 만듭니다. 미리보기 확인 전에는 저장하지 않습니다.'
       : converter.requiresPreview
       ? `원본 글꼴 사전 검사가 불가능한 형식이 있어 변환 후 ${targetLabel(converter.targetExtension)} 결과 미리보기를 확인합니다.`
       : `원본 파일은 바뀌지 않으며 같은 이름의 ${targetLabel(converter.targetExtension)}도 덮어쓰지 않습니다.`;
@@ -1517,9 +1594,10 @@
     $('#pptxPdfRunTitle').textContent = `${resultLabel}로 변환 중`; $('#pptxPdfRunStatus').textContent = '파일 형식에 맞는 원본 프로그램으로 차례로 변환하고 있습니다.';
     renderConverterFiles();
     try {
-      const result = await DOCUMENT_CONVERSION_BRIDGE.convert({ requestId: converter.requestId, fileTokens: converter.files.map((file) => file.token), outputToken: converter.outputToken, targetExtension: converter.targetExtension });
+      const fontMode = converter.fontMode === 'automatic' ? 'automatic' : converter.requiredFonts.length ? converter.fontMode : 'strict';
+      const result = await DOCUMENT_CONVERSION_BRIDGE.convert({ requestId: converter.requestId, fileTokens: converter.files.map((file) => file.token), outputToken: converter.outputToken, targetExtension: converter.targetExtension, fontMode, fontMapping: converter.requiredFonts.map((from) => ({ from, to: converter.fontMapping.get(from) })) });
       if (result?.blocked) {
-        converter.availability = { ...(converter.availability || {}), blocked: true, available: false, ready: false, missingDependencies: result.missingDependencies || [] };
+        converter.availability = { ...(converter.availability || {}), blocked: true, available: false, ready: false, missingDependencies: result.missingDependencies || [], nativeMissingDependencies: result.nativeMissingDependencies };
         converter.preparationPlan = result.preparationPlan || converter.preparationPlan;
         converter.requiredFonts = Array.isArray(result.requiredFonts) ? result.requiredFonts.map(String) : converter.requiredFonts;
         converter.fontReports = Array.isArray(result.fontReports) ? result.fontReports : converter.fontReports;
@@ -1541,8 +1619,18 @@
           file.validation = { ...(validation || { ok: true }), status: 'needsReview', reason: '원본 글꼴 사전 검사를 지원하지 않는 형식이므로 결과 확인이 필요합니다.' };
         } else file.validation = validation;
         file.status = item.ok ? 'complete' : 'failed'; file.outputName = item.outputName || ''; file.outputFileToken = item.outputFileToken || ''; file.error = item.error || ''; file.engine = item.engine || '';
+        file.fontChanges = item.fontChanges || [];
+        file.autoFontReview = item.autoFontReview || null;
       });
       $('#pptxPdfProgress').value = converter.files.length;
+      if (result.previewBatchToken) {
+        const tokens = converter.files.filter((file) => file.outputFileToken).map((file) => file.outputFileToken);
+        converter.fontPreview = { id: result.previewBatchToken, tokens, opened: new Set() };
+        for (const file of converter.files) if (file.outputFileToken) file.validation = { ...file.validation, status: 'needsReview', reason: '미리보기 확인 전에는 최종 파일을 저장하지 않습니다.' };
+        finalTitle = '대체 글꼴 미리보기 준비됨';
+        finalStatus = '파일별 미리보기를 열고 확인해주세요. 선택한 폴더에는 아직 저장하지 않았습니다.';
+        return;
+      }
       finalTitle = result.failed ? `${result.completed}개 완료 · ${result.failed}개 확인 필요` : `${result.completed}개 변환 완료`;
       const reviewCount = converter.files.filter((file) => file.validation?.status === 'needsReview' || file.validation?.ok === false).length;
       finalStatus = result.failed ? '실패한 파일의 메시지를 확인한 뒤 다시 선택해 시도할 수 있습니다.' : reviewCount ? `${resultLabel} 저장은 완료했습니다. ${reviewCount}개 파일은 결과 미리보기에서 형식 검증 내용을 확인해주세요.` : `모든 ${resultLabel} 결과를 선택한 폴더에 저장했습니다.`;
@@ -5428,6 +5516,47 @@
     $('#choosePptxFiles').addEventListener('click', chooseConverterFiles);
     $('#choosePptxPdfOutput').addEventListener('click', chooseConverterOutput);
     $('#runPptxPdf').addEventListener('click', runConverter);
+    $('#documentFontMode').addEventListener('change', async (event) => {
+      setConverterResultPending();
+      converter.fontMode = event.target.value === 'automatic' && converter.targetExtension === 'pdf' ? 'automatic'
+        : event.target.value === 'substitute' && allowsFontSubstitution() ? 'substitute' : 'strict';
+      renderConverterFiles();
+      if (converter.fontMode === 'substitute' && !converter.installedFonts) {
+        try {
+          const list = await api().listDocumentSubstitutionFonts();
+          converter.installedFonts = [...new Set((list || []).filter((name) => typeof name === 'string' && name.trim()))].sort((a, b) => a.localeCompare(b, 'ko'));
+          renderConverterFiles();
+        } catch (error) { notify('설치된 글꼴 목록을 읽지 못했습니다. ' + error.message, 'error'); }
+      }
+    });
+    $('#documentFontMapping').addEventListener('change', (event) => {
+      const select = event.target.closest('[data-replace-font]');
+      if (!select) return;
+      setConverterResultPending();
+      converter.fontMapping.set(select.dataset.replaceFont, select.value);
+      select.nextElementSibling.style.fontFamily = select.value ? JSON.stringify(select.value) : '';
+      renderConverterFiles();
+    });
+    $('#saveDocumentFontPreview').addEventListener('click', async () => {
+      const pending = converter.fontPreview;
+      if (!pending || converter.running || pending.opened.size !== pending.tokens.length) return;
+      converter.running = true; renderConverterFiles();
+      try {
+        const result = await api().saveDocumentFontPreview({ requestId: crypto.randomUUID(), previewBatchToken: pending.id });
+        const viewed = converter.files.filter((file) => pending.tokens.includes(file.outputFileToken));
+        viewed.forEach((file, index) => {
+          const saved = result.results[index]; if (!saved) return;
+          file.status = saved.ok ? 'complete' : 'failed'; file.outputFileToken = saved.outputFileToken || '';
+          file.outputName = saved.outputName || ''; file.error = saved.error || ''; file.validation = saved.validation || null;
+        });
+        converter.fontPreview = null; $('#openPptxPdfOutput').hidden = !result.completed;
+        converter.running = false; renderConverterFiles();
+        $('#pptxPdfRunTitle').textContent = `PDF ${result.completed}개 저장됨`;
+        $('#pptxPdfRunStatus').textContent = result.failed ? `${result.failed}개는 저장하지 못했습니다. 파일별 오류를 확인하세요.` : '확인한 미리보기와 동일한 PDF를 저장했습니다. 원본은 변경되지 않았습니다.';
+      } catch (error) {
+        converter.running = false; renderConverterFiles(); notify(error.message, 'error');
+      }
+    });
     $('#cancelPptxPdf').addEventListener('click', cancelConverter);
     $('#prepareDocumentDependencies')?.addEventListener('click', prepareConversionDependencies);
     $('#documentDependencyItems')?.addEventListener('click', (event) => {
@@ -5482,7 +5611,12 @@
         if (guideDemo.active) { notify('가이드에서는 실제 결과 파일을 열지 않습니다.'); return; }
         const file = converter.files[Number(preview.dataset.pptxResultPreview)];
         if (!file?.outputFileToken) return;
-        api().openDocumentOutputFile(file.outputFileToken).catch((error) => notify(`결과를 열지 못했습니다: ${error.message}`, 'error'));
+        const previewJob = converter.fontPreview; const token = file.outputFileToken;
+        api().openDocumentOutputFile(token).then(() => {
+          if (previewJob && converter.fontPreview === previewJob && previewJob.tokens.includes(token)) {
+            previewJob.opened.add(token); renderFontConversionOptions();
+          }
+        }).catch((error) => notify(`결과를 열지 못했습니다: ${error.message}`, 'error'));
         return;
       }
       const button = event.target.closest('[data-pptx-remove]'); if (!button || converter.running || converter.preparing || converter.routeChecking) return;

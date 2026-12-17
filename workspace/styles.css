@@ -1972,3 +1972,6 @@ body.guide-mode #saveStatus { color: #217452; font-weight: 700; }
   .guide-coach { padding: 15px 15px 11px; }
   .guide-coach-footer { flex-wrap: wrap; }
 }
+.document-font-map-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-block: .4rem; }
+.document-font-map-row select { max-width: 100%; }
+.document-font-sample { color: var(--muted); }

@@ -496,6 +496,15 @@
               <div class="document-step-heading"><span>3</span><div><h2 id="pptxPdfOutputTitle">저장 위치 정하기</h2><p>같은 이름이 있으면 자동으로 “(2)”를 붙이며 덮어쓰지 않습니다.</p></div></div>
               <button id="choosePptxPdfOutput" class="secondary-button" type="button">결과 폴더 선택</button>
               <div id="pptxPdfOutputSummary" class="output-location-card"><strong>저장 폴더를 선택해주세요.</strong><span>원본 문서는 그대로 보호합니다.</span></div>
+              <section id="documentFontModes" class="output-location-card" aria-label="PDF 글꼴 처리" hidden>
+                <label>PDF 글꼴 처리 <select id="documentFontMode"><option value="strict">원본 글꼴 유지</option><option value="automatic">자동 대체로 PDF 미리보기</option><option value="substitute">대체 글꼴 직접 선택</option></select></label>
+                <span id="documentFontModeHint"></span>
+                <div id="documentFontMapping"></div>
+              </section>
+              <div id="documentFontPreviewReview" class="output-location-card" hidden>
+                <strong>대체 글꼴 PDF 미리보기</strong><span id="documentFontPreviewStatus"></span>
+                <button id="saveDocumentFontPreview" class="primary-button" type="button" disabled>검토 완료 · PDF 저장</button>
+              </div>
               <div class="document-run-card"><div><strong id="pptxPdfRunTitle">변환 준비</strong><span id="pptxPdfRunStatus">파일과 저장 폴더를 선택하면 시작할 수 있습니다.</span></div><div class="document-run-actions"><button id="runPptxPdf" class="primary-button" type="button" disabled>일괄 변환</button><button id="cancelPptxPdf" class="secondary-button document-cancel-button" type="button" aria-describedby="pptxPdfRunStatus" hidden>변환 중단</button></div></div>
               <progress id="pptxPdfProgress" class="document-progress" max="1" value="0" hidden></progress>
               <button id="openPptxPdfOutput" class="completion-folder-button" type="button" aria-describedby="pptxPdfRunStatus" hidden><span class="completion-folder-icon" aria-hidden="true"></span><span>완료 폴더 열기</span></button>

@@ -592,6 +592,8 @@ module.exports = {
   UNSUPPORTED_FORMAT_REASONS,
   DocumentFontInspectionError,
   preflightZipArchive,
+  loadSafeArchive,
+  readEntryLimited,
   inspectDocumentFontBuffer,
   inspectDocumentFontFile,
   inspectDocumentFonts,

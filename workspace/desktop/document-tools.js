@@ -41,6 +41,7 @@ const {
   splitPptxFile
 } = require('./document-split');
 const DocumentConversion = require('./document-conversion');
+const FontSubstitution = require('./document-font-substitution');
 const DocumentDependencies = require('./document-dependencies');
 const DEFAULT_DOCUMENT_DEPENDENCY_MANIFEST = require('./document-dependency-manifest');
 const {
@@ -2851,6 +2852,7 @@ class DocumentTools {
     this.tokens = new Map();
     this.ownerTokens = new Map();
     this.ownerCleanup = new Set();
+    this.fontPreviews = new Map();
     this.activeJobs = new Map();
     this.operationChain = Promise.resolve();
     this.inFlightUserFontCommits = new Set();
@@ -3068,6 +3070,51 @@ class DocumentTools {
     const tokens = this.ownerTokens.get(ownerId) || [];
     for (const token of tokens) this.tokens.delete(token);
     this.ownerTokens.delete(ownerId); this.ownerCleanup.delete(ownerId);
+    void this.discardFontPreview(ownerId).catch((error) => console.warn('문서 글꼴 미리보기 임시 파일 정리 실패:', error.code || 'UNKNOWN'));
+  }
+
+  async discardFontPreview(ownerId, token) {
+    const pending = this.fontPreviews.get(ownerId);
+    if (!pending || token && pending.token !== token) return;
+    this.fontPreviews.delete(ownerId);
+    for (const item of pending.items) this.revokeToken(ownerId, item.previewToken);
+    await removeGeneratedDirectory(pending.root);
+  }
+
+  async saveFontPreview(ownerId, payload = {}) {
+    return this.enqueue('document-font-preview-save', ownerId, payload.requestId, async (_id, control) => {
+      const pending = this.fontPreviews.get(ownerId);
+      if (!pending || pending.token !== payload.previewBatchToken || pending.items.some((item) => !item.opened)) {
+        throw new Error('모든 PDF 미리보기를 열어 확인한 뒤 저장해주세요.');
+      }
+      const directory = this.resolveToken(ownerId, pending.outputToken, 'output-directory').filePath;
+      const results = [];
+      const reserved = new Set();
+      try {
+        for (const item of pending.items) {
+          control.throwIfCancelled();
+          const output = await this.availableOutputBase(directory, item.stem, ['pdf'], reserved);
+          const validate = async (file) => this.validateConvertedOutputFile(file, 'pdf', this.inspectPptxFile, this.inspectPdfFile);
+          try {
+            const saved = await this.copyValidatedExclusive(item.path, output.paths.pdf, {
+              validateSource: async (file) => {
+                if (!this.sameOutputFileIdentity(item.identity, await this.inspectOutputFileIdentity(file), true)) throw new Error('미리보기 파일이 변경되었습니다. 다시 미리보기를 만드세요.');
+                return validate(file);
+              },
+              validateDestination: validate,
+              commitDestination: async (file, identity) => {
+                if (!this.sameOutputFileIdentity(item.identity, identity, false)) throw new Error('미리보기와 저장된 PDF가 일치하지 않습니다.');
+                return this.issueOutputFileToken(ownerId, file, identity);
+              }
+            });
+            results.push({ ...item.result, outputName: path.basename(output.paths.pdf), outputFileToken: saved.commitResult });
+          } catch (error) {
+            results.push({ ...item.result, ok: false, outputFileToken: '', error: boundedText(error.message, 500) });
+          }
+        }
+      } finally { await this.discardFontPreview(ownerId, pending.token); }
+      return { results, completed: results.filter((item) => item.ok).length, failed: results.filter((item) => !item.ok).length };
+    });
   }
 
   async capabilities(refresh = false) {
@@ -3587,6 +3634,7 @@ class DocumentTools {
       const fontOrInspectorBlocked = fontRequirements.requiredFonts.length > 0 || missingInspectorDependencies.length > 0;
       availability = fontOrInspectorBlocked ? {
         ...routeAvailability,
+        nativeMissingDependencies: routeAvailability.missingDependencies,
         available: false,
         ready: false,
         blocked: true,
@@ -3598,7 +3646,7 @@ class DocumentTools {
           ...fontRequirements.inspectorRequiredDependencies
         ])],
         missingDependencies: [...routeAvailability.missingDependencies, ...missingInspectorDependencies]
-      } : routeAvailability;
+      } : { ...routeAvailability, nativeMissingDependencies: routeAvailability.missingDependencies };
       if (availability.blocked || fontRequirements.requiredFonts.length || missingInspectorDependencies.length) {
         preparationPlan = this.dependencyPreparationForRoutes(
           routes,
@@ -4786,6 +4834,8 @@ class DocumentTools {
     }
     const error = await this.shell.openPath(filePath);
     if (error) throw new Error(error);
+    const preview = this.fontPreviews.get(ownerId)?.items.find((item) => item.previewToken === token);
+    if (preview) preview.opened = true;
     return { ok: true };
   }
 
@@ -6520,6 +6570,13 @@ class DocumentTools {
   async convertDocumentBatch(ownerId, payload = {}, progress = () => {}) {
     const inputs = this.resolveDocumentConversionInputs(ownerId, payload);
     const targetExtension = DocumentConversion.safeOutputExtension(payload.targetExtension ?? payload.target);
+    const substitute = payload.fontMode === 'substitute';
+    const automatic = payload.fontMode === 'automatic';
+    const previewOnly = substitute || automatic;
+    if (automatic && targetExtension !== 'pdf') throw new Error('자동 글꼴 대체는 PDF 미리보기에서만 사용할 수 있습니다.');
+    if (substitute && (targetExtension !== 'pdf' || inputs.some((item) => !FontSubstitution.supported.has(item.extension)))) {
+      throw new Error('글꼴 대체 미리보기는 DOCX·PPTX·XLSX·HWPX에서 PDF로 변환할 때만 지원합니다.');
+    }
     const commonTargets = DocumentConversion.getCommonTargets(inputs.map((item) => item.extension));
     if (!commonTargets.includes(targetExtension)) {
       const error = new Error('선택한 모든 원본 문서에 공통으로 지원되는 변환 형식이 아닙니다.');
@@ -6537,30 +6594,47 @@ class DocumentTools {
     if (!outputStats.isDirectory()) throw new Error('결과 폴더를 찾을 수 없습니다. 다시 선택해주세요.');
 
     return this.enqueue('document-conversion', ownerId, payload.requestId, async (jobId, control) => {
+      await this.discardFontPreview(ownerId);
       const status = await this.capabilities();
       const fontRequirements = await this.documentFontRequirements(inputs);
+      const mapping = new Map();
+      if (substitute) {
+        if (!fontRequirements.requiredFonts.length || fontRequirements.inspectionUnavailable.length) throw new Error('누락 글꼴을 확인할 수 있는 문서를 다시 선택해주세요.');
+        const installed = new Map((await this.installedFontFamilies()).map((name) => [FontSubstitution.fontKey(name), name]));
+        const required = new Set(fontRequirements.requiredFonts.map(FontSubstitution.fontKey));
+        for (const pair of Array.isArray(payload.fontMapping) ? payload.fontMapping.slice(0, 200) : []) {
+          const key = FontSubstitution.fontKey(pair?.from);
+          const target = installed.get(FontSubstitution.fontKey(pair?.to));
+          if (required.has(key) && target && !required.has(FontSubstitution.fontKey(target))) mapping.set(key, target);
+        }
+        if ([...required].some((key) => !mapping.has(key))) throw new Error('누락 글꼴마다 이 PC에 설치된 대체 글꼴을 선택해주세요.');
+      }
       const routeAvailability = DocumentConversion.getBatchConversionAvailability(
         inputs.map((item) => item.extension),
         targetExtension,
         status
       );
-      const inspectorDependencies = fontRequirements.inspectorRequiredDependencies.map((dependencyId) => (
+      // Automatic mode uses the same native conversion route, but does not
+      // require a separate tool solely to identify fonts beforehand.
+      const requiredInspectorIds = automatic ? [] : fontRequirements.inspectorRequiredDependencies;
+      const inspectorDependencies = requiredInspectorIds.map((dependencyId) => (
         this.documentInspectorDependencyAvailability(dependencyId, status)
       ));
       const missingInspectorDependencies = inspectorDependencies.filter((item) => item.blocked);
       const requiredDependencies = [...new Set([
         ...routes.map((route) => route.requiredDependency),
-        ...fontRequirements.inspectorRequiredDependencies
+        ...requiredInspectorIds
       ])];
       const missingDependencies = [...routeAvailability.missingDependencies, ...missingInspectorDependencies];
       const runningDependencies = requiredDependencies.filter((dependencyId) => status.dependencies?.[dependencyId]?.running);
-      if (missingDependencies.length || runningDependencies.length || fontRequirements.requiredFonts.length) {
-        const preparationPlan = missingDependencies.length || fontRequirements.requiredFonts.length
+      const blockingFonts = previewOnly ? [] : fontRequirements.requiredFonts;
+      if (missingDependencies.length || runningDependencies.length || blockingFonts.length) {
+        const preparationPlan = missingDependencies.length || blockingFonts.length
           ? this.dependencyPreparationForRoutes(
             routes,
             status,
-            fontRequirements.requiredFonts,
-            fontRequirements.inspectorRequiredDependencies
+            blockingFonts,
+            requiredInspectorIds
           )
           : null;
         const blocked = {
@@ -6571,6 +6645,7 @@ class DocumentTools {
           targetExtension,
           requiredDependencies,
           missingDependencies,
+          nativeMissingDependencies: routeAvailability.missingDependencies,
           runningDependencies,
           requiredFonts: fontRequirements.requiredFonts,
           fontReports: fontRequirements.reports,
@@ -6594,6 +6669,8 @@ class DocumentTools {
       }
 
       const root = await makeJobDirectory();
+      const previewItems = [];
+      let keepPreview = false;
       const reserved = new Set();
       const plans = [];
       try {
@@ -6602,6 +6679,26 @@ class DocumentTools {
           const input = inputs[index];
           await assertDocumentSourceFile(input.entry.filePath, input.extension);
           const route = routes[index];
+          let conversionInput = input.entry.filePath;
+          let fontChanges = [];
+          const fontReport = fontRequirements.reports.find((item) => item.token === input.token);
+          if (automatic) {
+            conversionInput = path.join(root, `auto-font-copy-${index}.${input.extension}`);
+            await fs.promises.copyFile(input.entry.filePath, conversionInput, fs.constants.COPYFILE_EXCL);
+            await assertDocumentSourceFile(conversionInput, input.extension);
+          }
+          if (substitute) {
+            const report = fontReport;
+            const replacements = new Map(report.missingFonts.map((family) => [FontSubstitution.fontKey(family), mapping.get(FontSubstitution.fontKey(family))]));
+            conversionInput = path.join(root, `font-copy-${index}.${input.extension}`);
+            if (replacements.size) {
+              const counts = await FontSubstitution.createFontSubstitutedCopy(input.entry.filePath, conversionInput, input.extension, replacements);
+              if ([...replacements.keys()].some((key) => !counts.get(key))) throw new Error(`${path.basename(input.entry.filePath)}: 일부 글꼴의 사용 위치를 확인할 수 없습니다. 원본을 유지합니다.`);
+              fontChanges = report.missingFonts.map((from) => ({ from, to: mapping.get(FontSubstitution.fontKey(from)) }));
+              const checked = await this.documentFontRequirements([{ ...input, entry: { ...input.entry, filePath: conversionInput } }]);
+              if (checked.requiredFonts.length || checked.inspectionUnavailable.length) throw new Error(`${path.basename(input.entry.filePath)}: 대체 후에도 글꼴이 누락되어 변환을 중단했습니다.`);
+            } else await fs.promises.copyFile(input.entry.filePath, conversionInput, fs.constants.COPYFILE_EXCL);
+          }
           const output = await this.availableOutputBase(
             outputDirectory,
             path.parse(input.entry.filePath).name,
@@ -6612,6 +6709,9 @@ class DocumentTools {
             index,
             input,
             route,
+            conversionInput,
+            fontChanges,
+            autoFontReview: automatic ? { missingFonts: fontReport?.missingFonts || [], inspectionUnavailable: !fontReport?.checked || Boolean(fontReport?.inspectionUnavailable) } : null,
             output,
             temporaryOutput: path.join(root, `converted-${String(index + 1).padStart(4, '0')}.${targetExtension}`)
           });
@@ -6637,7 +6737,7 @@ class DocumentTools {
           control.throwIfCancelled();
           try {
             const workerResults = await this.runNativeDocumentConversion(engine, enginePlans.map((plan) => ({
-              inputPath: plan.input.entry.filePath,
+              inputPath: plan.conversionInput,
               outputPath: plan.temporaryOutput,
               sourceExtension: plan.input.extension,
               targetExtension
@@ -6699,6 +6799,15 @@ class DocumentTools {
               this.inspectPptxFile,
               this.inspectPdfFile
             );
+            if (previewOnly) {
+              const validation = await validateResult(plan.temporaryOutput);
+              const identity = await this.inspectOutputFileIdentity(plan.temporaryOutput);
+              const previewToken = await this.issueOutputFileToken(ownerId, plan.temporaryOutput, identity);
+              const result = { ...baseResult, ok: true, validation, fontChanges: plan.fontChanges, autoFontReview: plan.autoFontReview, outputName: path.basename(plan.output.paths.pdf), outputFileToken: previewToken };
+              previewItems.push({ stem: path.parse(plan.input.entry.filePath).name, path: plan.temporaryOutput, identity, previewToken, result, opened: false });
+              results.push(result);
+              continue;
+            }
             const copied = await this.copyValidatedExclusive(
               plan.temporaryOutput,
               plan.output.paths[targetExtension],
@@ -6742,6 +6851,13 @@ class DocumentTools {
           completed: results.filter((item) => item.ok).length,
           failed: results.filter((item) => !item.ok).length
         };
+        if (previewOnly && previewItems.length) {
+          control.throwIfCancelled();
+          const token = crypto.randomUUID();
+          this.fontPreviews.set(ownerId, { token, root, items: previewItems, outputToken: payload.outputToken });
+          response.previewBatchToken = token;
+          keepPreview = true;
+        }
         progress({
           jobId,
           phase: 'complete',
@@ -6751,7 +6867,12 @@ class DocumentTools {
           failed: response.failed
         });
         return response;
-      } finally { await removeGeneratedDirectory(root); }
+      } finally {
+        if (!keepPreview) {
+          for (const item of previewItems) this.revokeToken(ownerId, item.previewToken);
+          await removeGeneratedDirectory(root);
+        }
+      }
     });
   }
 

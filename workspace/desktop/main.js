@@ -1498,6 +1498,19 @@ function registerIpc() {
       sendDocumentToolProgress(event, { requestId, kind: 'documentConversion' }, progress);
     });
   }));
+  ipcMain.handle('document-tools:font-preview:save', (event, payload = {}) => runDocumentToolIpc(() => {
+    assertGuideModeAllows(event, 'PDF 미리보기 저장');
+    return documentTools.saveFontPreview(documentTools.registerOwner(event.sender), payload);
+  }));
+  ipcMain.handle('document-tools:font-preview:fonts', (event) => runDocumentToolIpc(() => {
+    assertGuideModeAllows(event, '설치 글꼴 목록 확인');
+    documentTools.registerOwner(event.sender);
+    return documentTools.installedFontFamilies();
+  }));
+  ipcMain.handle('document-tools:font-preview:discard', (event, token) => runDocumentToolIpc(() => {
+    if (typeof token !== 'string' || !token) return;
+    return documentTools.discardFontPreview(documentTools.registerOwner(event.sender), token);
+  }));
   ipcMain.handle('document-tools:dependencies:prepare', (event, payload = {}) => runDocumentToolIpc(() => {
     assertGuideModeAllows(event, '문서 프로그램 자동 준비');
     const ownerId = documentTools.registerOwner(event.sender);

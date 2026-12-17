@@ -367,3 +367,9 @@
 - 글자 크기 직접 입력, 숫자로 표 삽입, 표·사진 이동·크기 조절, 행·열 추가/삭제 및 각 크기 설정을 배포했다. 메일 본문 순서 안에서 이동하며 개체 가로 정렬은 포함하지 않았다.
 - 운영과 분리된 설치형 1.15.52 → 1.15.53에서 업데이트, 자동 재실행과 합성 데이터 표식 보존 확인. 공개 다운로드와 피드의 SHA-256/SHA-512 및 Range 206이 일치하고, 구/신 blockmap 응답 확인. 설치 파일 111,779,823 bytes, SHA-256 `EF8BDC306C437095FB8239D80DB0C77E2B9CFE8DD22E562C7E1B6592FFDC3054`, Authenticode `NotSigned`.
 - 앱 소스 `1fc7fd9`, 배포 `CLim020924/cresero-downloads:cmoe-workspace-v1.15.53`, 사이트 소스 `1c5fe13`, `cresero-main` Worker `41760911-27ca-4685-be46-7a4a2b29a3f6`. 새 기능을 포함한 실메일 재전송은 하지 않았다.
+
+## 1.15.54 PDF 글꼴 자동 대체와 미리보기
+
+- 자격을 갖춘 PDF 변환 경로에서 자동 대체를 선택하면 원본을 건드리지 않고 임시 PDF를 생성한다. 미리보기를 연 뒤 같은 PDF를 저장한다. 원본 글꼴 유지와 지원 형식의 수동 대체를 유지한다. Word 합성 문서로 Arial Unicode MS 및 두 번째 누락 글꼴, 원본 및 미리보기/저장 바이트 일치를 검증했다.
+- 운영과 분리된 1.15.53 → 1.15.54 시험판에서 증분 다운로드, 앱 소유 창 3개 종료, NSIS 진행 창, 자동 재실행과 합성 저장 표식·백업·바탕화면/시작 메뉴 바로가기 보존을 확인했다. 실제 운영 사용자 환경은 변경하지 않았다.
+- `CLim020924/cresero-downloads:cmoe-workspace-v1.15.54`, `cresero-main` Worker `75582c21-a3e3-44ea-9c54-6da9557da7fa` 100%. 공개 설치 파일 전체 재다운로드 111,782,395 bytes, SHA-256 `CDD222F696A75F5E9C452958BC0720C91BDBBD03B6406ABA88147286970A6EB4`, FileVersion 1.15.54, Authenticode `NotSigned`. 표준 피드 SHA-512·Range 206·구/신 blockmap을 검증했다. 배포 의존성 감사에서 기존 electron-updater 경유 moderate semver 경고를 확인했으며 업데이터를 교체하지 않았다.
