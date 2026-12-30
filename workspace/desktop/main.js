@@ -3718,7 +3718,7 @@ app.whenReady().then(async () => {
               roster: Boolean(document.querySelector('#rosterTable') && document.querySelector('#pasteTable')),
               sendModes: document.querySelector('#sendMethod')?.options.length === 3,
               attachments: Boolean(document.querySelector('#attachmentInput')?.multiple),
-              recipientAttachments: Boolean(document.querySelector('#recipientAttachmentInput')?.multiple && document.querySelector('#recipientAttachmentPage')?.min === '1' && typeof window.gmailFlowDesktop?.readAttachmentPdfPage === 'function'),
+              recipientAttachments: Boolean(document.querySelector('#recipientAttachmentInput')?.multiple && document.querySelector('[data-group-inspect]') && typeof window.gmailFlowDesktop?.renderAttachmentPdfPage === 'function'),
               history: Boolean(document.querySelector('[data-page="history"]')),
               queue: Boolean(document.querySelector('[data-page="queue"]')),
               workspaceReturn: !document.querySelector('#openWorkspaceButton')?.hidden,

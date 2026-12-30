@@ -15,7 +15,9 @@ assert.deepEqual(Core.reviewApprovalState(0, new Set()), { approvedCount: 0, all
 const html = fs.readFileSync(path.join(__dirname, '..', 'popup.html'), 'utf8');
 const script = fs.readFileSync(path.join(__dirname, '..', 'popup.js'), 'utf8');
 assert.match(html, /id="sendReviewApproveAll"/);
-assert.match(html, /모든 대상의 받는 사람·제목·본문을 한 번에 체크/);
+assert.match(html, /모든 대상을 한 번에 확인 표시/);
+assert.match(html, /id="sendReviewRosterList"/);
+assert.doesNotMatch(html, /<select id="sendReviewRecipient"/);
 assert.match(script, /sendReviewApproveAll/);
 assert.match(script, /createReviewApprovalSet/);
 

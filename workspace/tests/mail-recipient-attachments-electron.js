@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
   pdf.addPage().drawText('Name: Alex Kim (Operations)', { font });
   pdf.addPage().drawText('Name: Alex Kim (Planning)', { font });
   const bytes = Array.from(await pdf.save());
-  const win = new BrowserWindow({ show: false, webPreferences: { preload: host.preloadPath, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const win = new BrowserWindow({ show: false, width: 1160, height: 820, webPreferences: { preload: host.preloadPath, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   await win.loadFile(host.pagePath);
   const result = await win.webContents.executeJavaScript(`(async () => {
     const bytes = Uint8Array.from(${JSON.stringify(bytes)});
@@ -42,9 +42,77 @@ app.whenReady().then(async () => {
   assert.equal(result.blocked, true);
   assert.equal(result.allowed, false);
   console.log('Electron recipient attachment UI and selected-page PDF IPC checks passed.');
+  await verifyReviewDialog(win, bytes);
+  if (process.env.CMOE_ATTACHMENT_FIXTURES) await verifyLongPdf();
   if (process.env.CMOE_ATTACHMENT_FIXTURES) await exerciseCorpus(host);
   app.exit(0);
 }).catch((error) => { console.error(error); app.exit(1); });
+
+async function verifyLongPdf() {
+  const { performance } = require('node:perf_hooks');
+  const { randomFillSync } = require('node:crypto');
+  const { createCanvas } = require('../vendor/node_modules/@napi-rs/canvas');
+  const { renderMailPdfPreview } = require('../desktop/mail-pdf-page');
+  const canvas = createCanvas(1800, 1800);
+  const ctx = canvas.getContext('2d');
+  const pixels = ctx.createImageData(1800, 1800);
+  randomFillSync(pixels.data);
+  for (let i = 3; i < pixels.data.length; i += 4) pixels.data[i] = 255;
+  ctx.putImageData(pixels, 0, 0);
+  const large = await PDFDocument.create();
+  const image = await large.embedJpg(await canvas.encode('jpeg', 94));
+  for (let i=0; i<90; i++) large.addPage([595,842]).drawImage(image, { x: 35, y: 200, width: 520, height: 520 });
+  const bytes = await large.save();
+  const times = [];
+  for (const page of [44,45,46]) {
+    const from = performance.now();
+    const display = await renderMailPdfPreview(bytes, page, 46);
+    assert.equal(display.pageCount, 90);
+    assert.ok(display.png.startsWith('iVBORw0KGgo'));
+    times.push(Math.round(performance.now() - from));
+  }
+  assert.ok(Math.max(...times) < 1800, JSON.stringify(times));
+  console.log('90-page raster-heavy PDF, only requested pages opened:', JSON.stringify({bytes:bytes.length,pages:[44,45,46],ms:times}));
+}
+
+async function verifyReviewDialog(win, bytes) {
+  const result = await win.webContents.executeJavaScript(`(async () => { try {
+    const data = bytesToBase64(Uint8Array.from(${JSON.stringify(bytes)}));
+    const entry = { name: 'A.pdf', id: 'mock-a', data, pdfReview: { preview: { first: 1, last: 2 }, inspect: { first: 2, last: 2 } } };
+    const items = [{ email: 'a@example.com', reviewRecipientName: '김민수(경영기획팀)', subject: '첨부 확인', body: '검토용 문서입니다.', recipientAttachments: [entry] },
+      { email: 'b@example.com', reviewRecipientName: '김민수(운영지원팀)', subject: '첨부 확인', body: '두 번째 메일입니다.', recipientAttachments: [{ ...entry, id: 'mock-b', name: 'B.pdf', pdfReview: { preview: { first: 2, last: 2 } } }] }];
+    const wait = async (test) => { const end=Date.now()+8000; while(!test() && Date.now()<end) await new Promise(r=>setTimeout(r,10)); if(!test()) throw new Error($('#sendReviewPdfStatus').textContent); };
+    for (const method of ['임시 저장','예약 발송','즉시 발송']) {
+      const pending=openSendReview(items,method,'','test@example.com',[]);
+      const rail=$('#sendReviewRosterList');
+      if (rail.children.length!==2 || rail.children[0].querySelector('button').textContent!==items[0].reviewRecipientName) throw new Error('Wrong names in roster');
+      if ($('#sendReviewIntervalField').hidden!==(method==='임시 저장')) throw new Error('Wrong interval visibility');
+      rail.children[0].querySelector('input').click();
+      if (!$('#sendReviewApproved').checked || !rail.children[0].classList.contains('is-approved') || !$('#confirmSendReview').disabled) throw new Error('Roster checkbox did not sync');
+      $('#sendReviewApproved').click();
+      if (rail.children[0].querySelector('input').checked || rail.children[0].classList.contains('is-approved')) throw new Error('Main checkbox did not sync');
+      $('#sendReviewAttachmentList button').click();
+      await wait(()=>!$('#sendReviewPdfImage').hidden);
+      if (!$('#sendReviewAttachmentListView').hidden || !$('#sendReviewPdfPage').textContent.startsWith('1쪽')) throw new Error('Wrong starting page or pane');
+      $('#nextSendReviewPdf').click();
+      await wait(()=>!$('#sendReviewPdfImage').hidden);
+      if (!$('#sendReviewPdfPage').textContent.startsWith('2쪽') || !$('#nextSendReviewPdf').disabled) throw new Error('Page limit not applied');
+      $('#closeSendReviewPdf').click();
+      if ($('#sendReviewAttachmentListView').hidden || !$('#sendReviewPdfView').hidden) throw new Error('X did not bring back the list');
+      rail.children[1].querySelector('button').click();
+      if (!$('#sendReviewTo').textContent.includes('b@example.com') || $('#sendReviewAttachmentList button').textContent!=='B.pdf') throw new Error('Wrong files after recipient change');
+      $('#sendReviewAttachmentList button').click();
+      await wait(()=>!$('#sendReviewPdfImage').hidden);
+      if (!$('#previousSendReviewPdf').disabled || !$('#nextSendReviewPdf').disabled) throw new Error('Single page limit not applied');
+      $('#sendReviewApproved').click();
+      if (!rail.children[1].classList.contains('is-approved')) throw new Error('Second row not passed');
+      $('#cancelSendReview').click(); await pending;
+    }
+    return 'pass';
+  } catch(error){return String(error.stack || error);} })()`);
+  assert.equal(result, 'pass');
+  console.log('All three review modes: name rail, synchronized green approval, full preview pane, range navigation and X passed.');
+}
 
 async function exerciseCorpus(host) {
   const root = process.env.CMOE_ATTACHMENT_FIXTURES;
@@ -67,7 +135,7 @@ async function exerciseCorpus(host) {
   await fs.copyFile(fileSets[0][0], unwanted);
   const csv = (await fs.readFile(path.join(root, '명단.csv'), 'utf8')).replace(/^\uFEFF/, '');
   const preload = host.preloadPath;
-  const win = new BrowserWindow({ show: false, webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const win = new BrowserWindow({ show: false, width: 1160, height: 820, webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   try {
     await win.loadFile(host.pagePath);
     const js = (script) => win.webContents.executeJavaScript(script);
@@ -108,19 +176,49 @@ async function exerciseCorpus(host) {
       const { files, fileRules } = recipientFileSelection();
       const mode = { column: column.id, fileRules, label: '성명', page: 2 };
       const results = [];
+      let previewItems = [];
       for (const checkPdf of [false, true]) {
-        const prepared = await prepareRecipientAttachments(work, { ...mode, checkPdf }, files, []);
+        for (const [index, rule] of [...new Set(fileRules.values())].entries()) {
+          rule.inspectRange = checkPdf ? (index === 1 ? '1-2' : '2') : '';
+          rule.previewRange = index === 1 ? '1-2' : '2';
+        }
+        const started = performance.now();
+        const prepared = await prepareRecipientAttachments(work, mode, files, []);
         if (prepared.errors.length) throw new Error(prepared.errors.slice(0, 5).join(' | '));
         const got = new Map(prepared.items.map((item) => [item.email, item.recipientAttachments.map((file) => file.name).sort()]));
         for (const row of manifest.roster) {
           if (JSON.stringify(got.get(row.email)) !== JSON.stringify(row.files.slice().sort())) throw new Error('Fixture routing mismatch: '+row.email);
         }
-        results.push({ checkPdf, recipients: prepared.items.length, attachments: prepared.items.reduce((n,item) => n+item.recipientAttachments.length,0) });
+        if (prepared.inspectedFiles !== (checkPdf ? files.length : 0)) throw new Error('Unexpected PDF inspection count');
+        results.push({ checkPdf, recipients: prepared.items.length, attachments: prepared.items.reduce((n,item) => n+item.recipientAttachments.length,0), elapsedMs: Math.round(performance.now()-started) });
+        if (checkPdf) previewItems = prepared.items;
       }
-      return results;
+      void openSendReview(previewItems, '임시 저장', '', 'test@example.com', []);
+      const firstTimes = [], cachedTimes = [];
+      const view = async () => {
+        const started = performance.now();
+        $('#sendReviewAttachmentList button').click();
+        const end = Date.now()+5000;
+        while ($('#sendReviewPdfImage').hidden && Date.now()<end) await new Promise(resolve=>setTimeout(resolve,5));
+        if ($('#sendReviewPdfImage').hidden) throw new Error($('#sendReviewPdfStatus').textContent);
+        return Math.round(performance.now()-started);
+      };
+      for (let i=0;i<24;i++) {
+        selectSendReviewRecipient(i);
+        firstTimes.push(await view());
+        $('#closeSendReviewPdf').click();
+        cachedTimes.push(await view());
+      }
+      const p95 = (samples) => [...samples].sort((a,b)=>a-b)[Math.ceil(samples.length*.95)-1];
+      return {results, preview:{count:24,firstP95Ms:p95(firstTimes),cachedP95Ms:p95(cachedTimes),firstMaxMs:Math.max(...firstTimes)}};
     } catch (error) { return { error: String(error.stack || error) }; } })()`);
     if (result?.error) throw new Error(result.error);
-    assert.deepEqual(result, [false, true].map((checkPdf) => ({ checkPdf, recipients: 300, attachments: manifest.total_files })));
+    assert.deepEqual(result.results.map(({ elapsedMs, ...counts }) => counts), [false, true].map((checkPdf) => ({ checkPdf, recipients: 300, attachments: manifest.total_files })));
+    assert.ok(result.preview.firstP95Ms < 1200 && result.preview.cachedP95Ms < 350, JSON.stringify(result.preview));
+    if (process.env.CMOE_REVIEW_SCREENSHOT) {
+      await win.webContents.executeJavaScript(`(async()=>{ $('#sendReviewApproved').click(); await new Promise(r=>setTimeout(r,140)); })()`);
+      await fs.writeFile(process.env.CMOE_REVIEW_SCREENSHOT, (await win.webContents.capturePage()).toPNG());
+    }
     console.log('CMOE multiple folder selections, duplicate exclusion, individual removal, group rules and attachment checks:', JSON.stringify(result));
   } finally { win.destroy(); await fs.rm(scratch, { recursive: true, force: true }); }
 }

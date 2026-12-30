@@ -433,6 +433,16 @@
     return { groups, errors };
   }
 
+  function parseAttachmentPageRange(value, maxCount = 9999) {
+    const text = cleanText(value);
+    if (!text) return null;
+    const parts = text.match(/^(\d{1,4})(?:\s*[-–~]\s*(\d{1,4}))?$/u);
+    const first = Number(parts?.[1]);
+    const last = Number(parts?.[2] || parts?.[1]);
+    if (!parts || first < 1 || last < first || last - first >= maxCount) throw new Error(`페이지는 2 또는 2-4처럼 입력해주세요.${maxCount < 9999 ? ` 한 범위는 최대 ${maxCount}쪽입니다.` : ''}`);
+    return { first, last };
+  }
+
   function verifyRecipientPdfLines(lines, { expected, identities, label }) {
     const tag = attachmentIdentity(label);
     // Match a complete field value, never a substring or a join across lines.
@@ -447,7 +457,7 @@
     return matching.length === 1 && matching[0] === expected;
   }
 
-  const api = { activeRows, createReviewApprovalSet, createSyncRevisionTracker, createVariableMap, createWorkItems, escapeMailText, extractVariables, getVariableNames, isValidEmail, matchRecipientAttachments, mergeCloudStorageValue, normalizeCloudStorageValue, recoverExcelClipboardHtml, renderRichMail, renderText, reviewApprovalState, splitInlineImages, validateCompose, validateLabel, verifyRecipientPdfLines };
+  const api = { activeRows, createReviewApprovalSet, createSyncRevisionTracker, createVariableMap, createWorkItems, escapeMailText, extractVariables, getVariableNames, isValidEmail, matchRecipientAttachments, mergeCloudStorageValue, normalizeCloudStorageValue, parseAttachmentPageRange, recoverExcelClipboardHtml, renderRichMail, renderText, reviewApprovalState, splitInlineImages, validateCompose, validateLabel, verifyRecipientPdfLines };
   globalScope.GmailFlowCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

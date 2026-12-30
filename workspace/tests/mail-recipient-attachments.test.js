@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { matchRecipientAttachments, verifyRecipientPdfLines } = require('../../core');
+const { matchRecipientAttachments, parseAttachmentPageRange, verifyRecipientPdfLines } = require('../../core');
 const { readMailPdfPage } = require('../desktop/mail-pdf-page');
 const { PDFDocument, StandardFonts } = require('../desktop/vendor/pdf-lib.min.js');
 
@@ -12,6 +12,10 @@ const files = [
   { name: '수료증_김민수(경영기획팀)_최종.docx' }
 ];
 const rule = { prefix: '수료증_', suffix: '_최종' };
+assert.deepEqual(parseAttachmentPageRange('2'), { first: 2, last: 2 });
+assert.deepEqual(parseAttachmentPageRange('2 - 4'), { first: 2, last: 4 });
+assert.equal(parseAttachmentPageRange('   '), null);
+for (const invalid of ['4-2', '0', '2,3', '1-22', '1.5', '10000']) assert.throws(() => parseAttachmentPageRange(invalid, 20), /페이지/);
 const result = matchRecipientAttachments(people, files, rule);
 assert.deepEqual(result.errors, []);
 assert.deepEqual(result.groups.map((group) => group.files[0]), files.toReversed());

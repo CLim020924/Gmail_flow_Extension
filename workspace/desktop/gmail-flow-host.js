@@ -219,20 +219,45 @@ class GmailFlowHost {
   }
 
   registerIpc() {
-    this.ipcMain.handle('gmail-flow:read-attachment-pdf-page', async (event, bytes, page) => {
+    const vendorRoot = this.app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'node_modules') : undefined;
+    const allowed = (event) => {
       const origin = new URL(event.senderFrame?.url || 'about:blank');
       origin.search = '';
       origin.hash = '';
-      if (origin.href !== require('node:url').pathToFileURL(this.pagePath).href || this.shutdownPrepared || this.pdfAttachmentReading) {
+      return origin.href === require('node:url').pathToFileURL(this.pagePath).href;
+    };
+    const previews = new WeakMap();
+    this.ipcMain.handle('gmail-flow:read-attachment-pdf-page', async (event, bytes, page, last = page) => {
+      if (!allowed(event) || this.shutdownPrepared || this.pdfAttachmentReading) {
         return { ok: false, error: '현재 PDF 내부를 검사할 수 없습니다. 잠시 후 다시 시도해주세요.' };
       }
       this.pdfAttachmentReading = true;
       try {
-        const vendorRoot = this.app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'node_modules') : undefined;
-        return { ok: true, lines: await require('./mail-pdf-page').readMailPdfPage(bytes, page, vendorRoot) };
+        return { ok: true, lines: await require('./mail-pdf-page').readMailPdfRange(bytes, page, last, vendorRoot) };
       } catch (error) {
         return { ok: false, error: /[가-힣]/.test(error.message) ? error.message : 'PDF 페이지 텍스트를 읽지 못했습니다.' };
       } finally { this.pdfAttachmentReading = false; }
+    });
+    this.ipcMain.handle('gmail-flow:cancel-attachment-pdf-preview', (event) => {
+      if (allowed(event)) previews.get(event.sender)?.abort();
+    });
+    this.ipcMain.handle('gmail-flow:render-attachment-pdf-page', async (event, bytes, page, last) => {
+      if (!allowed(event) || this.shutdownPrepared) return { ok: false, error: '현재 PDF를 미리 볼 수 없습니다.' };
+      const sender = event.sender;
+      previews.get(sender)?.abort();
+      const controller = new AbortController();
+      const close = () => controller.abort();
+      previews.set(sender, controller);
+      sender.once('destroyed', close);
+      try {
+        const result = await require('./mail-pdf-page').renderMailPdfPreview(bytes, page, last, vendorRoot, controller.signal);
+        return { ok: true, ...result };
+      } catch (error) {
+        return { ok: false, error: controller.signal.aborted ? '' : (/[가-힣]/.test(error.message) ? error.message : 'PDF 페이지를 표시할 수 없습니다.') };
+      } finally {
+        if (previews.get(sender) === controller) previews.delete(sender);
+        sender.removeListener('destroyed', close);
+      }
     });
     this.ipcMain.handle('gmail-flow:recover-excel-paste', (event, fragment, plain) => {
       const frame = event.senderFrame;

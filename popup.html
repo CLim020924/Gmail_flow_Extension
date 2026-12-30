@@ -113,11 +113,9 @@
               <div id="recipientAttachmentGroups"></div>
               <button id="addRecipientAttachmentGroup" type="button" class="button compact-action">＋ 파일 묶음 추가</button>
               <p id="recipientAttachmentSelection" class="muted" aria-live="polite">선택된 파일 없음</p>
-              <label class="review-check"><input id="recipientAttachmentCheckPdf" type="checkbox"> PDF 안의 이름도 확인</label>
               <div id="recipientAttachmentPdfFields" class="recipient-attachment-fields" hidden>
-                <label class="field">확인할 페이지<input id="recipientAttachmentPage" type="number" min="1" max="9999" step="1" value="1"></label>
                 <label class="field">이름 앞 항목명 (선택)<input id="recipientAttachmentLabel" type="text" maxlength="80" value="성명" placeholder="예: 성명"></label>
-                <p class="muted">예: <code>성명: 김민수(경영기획팀)</code>. 항목명을 비우면 이름만 적힌 한 줄 전체를 비교합니다. 스캔 PDF 및 PDF 이외 문서는 내부 검사에서 통과하지 않습니다.</p>
+                <p class="muted">검사 범위를 지정한 묶음에만 적용합니다. 예: <code>성명: 김민수(경영기획팀)</code>. 항목명을 비우면 이름만 적힌 줄을 비교합니다.</p>
               </div>
               <button id="reviewRecipientAttachments" type="button" class="button compact-action">첨부 매칭 확인</button>
             </fieldset>
@@ -128,6 +126,10 @@
               <div class="recipient-attachment-fields">
                 <label class="field">이 묶음의 공통 앞말<input data-group-prefix type="text" maxlength="160" placeholder="예: 수료증_"></label>
                 <label class="field">이 묶음의 공통 뒷말<textarea data-group-suffix rows="2" maxlength="1800" placeholder="예: _2026_회계정리 (확장자 제외)"></textarea></label>
+              </div>
+              <div class="recipient-attachment-fields" data-group-pdf-settings hidden>
+                <label class="field">PDF 이름 검사 쪽 (선택)<input data-group-inspect type="text" maxlength="11" placeholder="예: 2 또는 2-4 · 비우면 검사 안 함"></label>
+                <label class="field">PDF 미리보기 쪽 (선택)<input data-group-preview type="text" maxlength="11" placeholder="예: 2 또는 2-4 · 비우면 범위 제한 없음"></label>
               </div>
               <label class="field">이 묶음에 파일 추가<input data-group-files type="file" multiple></label>
               <details data-group-list><summary></summary><div class="attachment-list recipient-group-file-list" data-group-file-list></div></details>
@@ -307,23 +309,38 @@
   </dialog>
   <dialog id="sendReviewDialog" class="send-review-dialog" aria-labelledby="sendReviewTitle" aria-describedby="sendReviewProgress">
     <div class="section-heading"><div><h2 id="sendReviewTitle">최종 발송 확인</h2><p id="sendReviewProgress" class="muted"></p></div><button id="cancelSendReviewTop" class="ghost icon-button" type="button" aria-label="닫기">×</button></div>
-    <label class="field">확인할 대상
-      <select id="sendReviewRecipient"></select>
-    </label>
+    <div class="send-review-split">
+    <aside class="send-review-roster" aria-labelledby="sendReviewRosterTitle">
+      <h3 id="sendReviewRosterTitle">확인할 대상</h3>
+      <ul id="sendReviewRosterList" class="send-review-roster-list"></ul>
+    </aside>
+    <div class="send-review-mail">
     <div class="gmail-preview send-review-message">
       <h3 id="sendReviewSubject" class="gmail-message-subject"></h3>
       <div class="gmail-message-header"><span class="gmail-avatar" aria-hidden="true">나</span><div><strong id="sendReviewSender">나</strong><p id="sendReviewTo" class="muted"></p></div></div>
       <div id="sendReviewBody" class="gmail-message-body preline"></div>
-      <p id="sendReviewAttachments" class="muted" hidden></p>
     </div>
     <div class="send-review-checks">
-      <label class="review-check"><input id="sendReviewApproved" type="checkbox"> 이 대상에게 전송될 받는 사람·제목·본문을 확인했습니다.</label>
-      <label class="review-check review-check-all"><input id="sendReviewApproveAll" type="checkbox"> 모든 대상의 받는 사람·제목·본문을 한 번에 체크합니다.</label>
+      <label class="review-check"><input id="sendReviewApproved" type="checkbox"> 이 대상의 받는 주소와 첨부파일을 확인했습니다.</label>
+      <label class="review-check review-check-all"><input id="sendReviewApproveAll" type="checkbox"> 모든 대상을 한 번에 확인 표시합니다.</label>
     </div>
-    <label class="field send-interval-field">메일 전송 간격
+    <label id="sendReviewIntervalField" class="field send-interval-field">메일 전송 간격
       <span class="send-interval-control"><input id="sendReviewIntervalSeconds" type="number" min="2" max="60" step="1" value="5" inputmode="numeric"><span>초에 1통</span></span>
       <small id="sendReviewIntervalHint" class="muted">권장값은 5초입니다. 같은 회사로 집중 발송할 때는 8~10초가 더 안전합니다.</small>
     </label>
+    </div>
+    <aside id="sendReviewAttachmentPane" class="send-review-attachment-pane" aria-label="대상별 첨부파일" hidden>
+      <section id="sendReviewAttachmentListView" class="send-review-attachment-list-view">
+        <h3 id="sendReviewAttachmentHeading">첨부파일</h3>
+        <div id="sendReviewAttachmentList" class="attachment-list"></div>
+      </section>
+      <section id="sendReviewPdfView" class="send-review-pdf-view" hidden>
+        <div class="send-review-pdf-bar"><strong id="sendReviewPdfName"></strong><button id="closeSendReviewPdf" class="button compact-action" type="button" aria-label="미리보기 닫고 파일 목록으로 돌아가기">×</button></div>
+        <div class="send-review-pdf-nav"><button id="previousSendReviewPdf" class="button compact-action" type="button">이전 쪽</button><span id="sendReviewPdfPage"></span><button id="nextSendReviewPdf" class="button compact-action" type="button">다음 쪽</button></div>
+        <div class="send-review-pdf-stage"><p id="sendReviewPdfStatus" role="status"></p><img id="sendReviewPdfImage" alt="선택한 PDF 페이지 미리보기" hidden></div>
+      </section>
+    </aside>
+    </div>
     <div class="send-review-actions">
       <button id="cancelSendReview" class="button" type="button">취소</button>
       <div><button id="previousSendReview" class="button" type="button">이전</button><button id="nextSendReview" class="button" type="button">다음</button><button id="confirmSendReview" class="primary" type="button" disabled>모두 확인하고 발송</button></div>
