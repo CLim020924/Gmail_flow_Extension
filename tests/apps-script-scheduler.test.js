@@ -224,4 +224,43 @@ assert.deepEqual(personalDrafts.map(({ to, options }) => [to, Array.from(options
 assert.equal(accepted.data.items[0].recipientAttachmentRequired, true);
 assert.equal(accepted.data.items[0].recipientAttachments, undefined, 'Apps Script must not persist attachment bytes in its status data');
 
+if (process.env.CMOE_ATTACHMENT_FIXTURES) {
+  const path = require('node:path');
+  const root = process.env.CMOE_ATTACHMENT_FIXTURES;
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'fixture.json'), 'utf8'));
+  post({ action: 'cancel', secret: setup.secret, jobId: personalJob.id });
+  const ids = [];
+  const bytesByName = new Map();
+  for (let start = 0; start < 300; start += 100) {
+    const id = `fixture-${start}`;
+    ids.push(id);
+    const items = manifest.roster.slice(start, start + 100).map((row) => ({ id: row.email, email: row.email, subject: '가상 예약 발송', body: '시험', recipientAttachmentRequired: true, recipientAttachments: row.files.map((name) => {
+      const data = fs.readFileSync(path.join(root, '가상 PDF', name)).toString('base64');
+      bytesByName.set(name, data);
+      return { name, type: 'application/pdf', data };
+    }) }));
+    const result = post({ action: 'enqueue', secret: setup.secret, job: { ...job, id, inlineImages: [], attachments: [], items, sendIntervalMs: 5000, scheduledAt: new Date(now + 10_000).toISOString() } });
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+  }
+  let count = 0;
+  const expected = new Map(manifest.roster.map((row) => [row.email, row.files]));
+  assert.equal(drafts.size, 300);
+  for (const { to, options } of drafts.values()) {
+    const names = expected.get(to);
+    assert.match(to, /@cmoe-test\.invalid$/);
+    assert.deepEqual(Array.from(options.attachments, (file) => file.name).sort(), names.slice().sort());
+    for (const file of options.attachments) assert.equal(file.bytes.toString('base64'), bytesByName.get(file.name));
+    count += options.attachments.length;
+  }
+  const previousSent = sentCount;
+  for (let i = 0; i < 40 && drafts.size; i++) {
+    now += 60_000;
+    context.runScheduledJobs();
+  }
+  assert.equal(sentCount - previousSent, 300);
+  assert.equal(count, manifest.total_files);
+  assert.equal(post({ action: 'status', secret: setup.secret, jobIds: ids }).data.jobs.reduce((sum, j) => sum + j.completed, 0), 300);
+  console.log(`Simulated Apps Script triggers: 3 jobs, 300 recipients, ${count} exact attachment filenames and PDF byte matches.`);
+}
+
 console.log('apps-script scheduler tests passed');

@@ -126,7 +126,7 @@ function recipientAttachmentOptions() {
 
 async function prepareRecipientAttachments(work, options, files, common, progress = () => {}) {
   if (!options.column) throw new Error('대상별 첨부와 비교할 명단 열을 선택해주세요.');
-  if (!files.length || files.length > 100) throw new Error('대상별 파일을 1~100개 선택해주세요.');
+  if (!files.length || files.length > 1000) throw new Error('대상별 파일을 1~1,000개 선택해주세요.');
   if (files.some((file) => !file.size) || files.reduce((sum, file) => sum + file.size, 0) > 40 * 1024 * 1024) throw new Error('빈 파일을 제외하고 대상별 파일을 총 40MB 이하로 선택해주세요.');
   if (work.items.some((item) => item.type !== 'roster') || !work.items.length) throw new Error('대상별 첨부는 받는 사람이 있는 명단 작업에서만 사용할 수 있습니다. 빈 초안 설정을 꺼주세요.');
   if (options.checkPdf && (!window.gmailFlowDesktop?.readAttachmentPdfPage || !Number.isInteger(options.page) || options.page < 1 || options.page > 9999)) {

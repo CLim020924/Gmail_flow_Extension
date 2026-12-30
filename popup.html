@@ -112,7 +112,7 @@
               <label class="field">비교할 명단 열<select id="recipientAttachmentColumn"></select></label>
               <div class="recipient-attachment-fields">
                 <label class="field">파일명에서 뗄 앞말 (선택)<input id="recipientAttachmentPrefix" type="text" maxlength="160" placeholder="예: 2026 수료증_"></label>
-                <label class="field">파일명에서 뗄 뒷말 (선택)<input id="recipientAttachmentSuffix" type="text" maxlength="160" placeholder="예: _최종 (확장자 제외)"></label>
+                <label class="field">파일명에서 뗄 뒷말 (선택, 종류마다 한 줄)<textarea id="recipientAttachmentSuffix" rows="2" maxlength="1800" placeholder="예: _2026_마지막 점검&#10;_2026_회계정리"></textarea></label>
               </div>
               <label class="review-check"><input id="recipientAttachmentCheckPdf" type="checkbox"> PDF 안의 이름도 확인</label>
               <div id="recipientAttachmentPdfFields" class="recipient-attachment-fields" hidden>

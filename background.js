@@ -535,7 +535,7 @@ function prepareBatchAttachments(payload) {
       usedNames.add(key);
       batchBytes += file.size;
     }
-    if (usedNames.size > MAX_ATTACHMENT_COUNT || batchBytes > 40 * 1024 * 1024) throw new Error('대상별 첨부는 한 작업에 100개, 총 40MB까지 추가할 수 있습니다.');
+    if (usedNames.size > 1000 || batchBytes > 40 * 1024 * 1024) throw new Error('대상별 첨부는 한 작업에 1,000개, 총 40MB까지 추가할 수 있습니다.');
     return { ...item, recipientAttachments: files, recipientAttachmentRequired: true };
   });
   return { attachments, items, personal };
@@ -1159,6 +1159,7 @@ function mergeOnlineBatch(localBatch, remoteBatch) {
 }
 
 async function enqueueOnlineBatch(payload) {
+  if (payload.items.length > 100) throw new Error('온라인 예약은 한 번에 최대 100명입니다. 명단을 100명 이하씩 나누어 등록해주세요.');
   const prepared = prepareBatchAttachments(payload);
   const account = await verifiedGmailContext(payload.senderEmail);
   const config = await getOnlineSchedulerConfig();

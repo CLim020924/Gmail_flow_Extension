@@ -401,14 +401,15 @@
       return group;
     });
     prefix = String(prefix).normalize('NFC');
-    suffix = String(suffix).normalize('NFC');
+    const suffixes = [...new Set(String(suffix).normalize('NFC').split(/\r?\n/).filter((tail) => tail.trim()))];
     for (const file of files) {
       const stem = String(file.name).normalize('NFC').replace(/\.[^.]+$/, '');
-      if (!stem.startsWith(prefix) || !stem.endsWith(suffix) || stem.length <= prefix.length + suffix.length) {
+      const tails = suffixes.length ? suffixes.filter((tail) => stem.endsWith(tail)) : [''];
+      if (!stem.startsWith(prefix) || tails.length !== 1 || stem.length <= prefix.length + tails[0].length) {
         errors.push(`${file.name}: 지정한 앞말·뒷말을 뗀 이름을 찾지 못했습니다.`);
         continue;
       }
-      const key = attachmentIdentity(stem.slice(prefix.length, stem.length - suffix.length));
+      const key = attachmentIdentity(stem.slice(prefix.length, stem.length - tails[0].length));
       const recipient = byIdentity.get(key);
       if (!recipient) errors.push(`${file.name}: 유일하게 일치하는 명단 이름이 없습니다.`);
       else recipient.files.push(file);

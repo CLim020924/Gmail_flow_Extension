@@ -570,5 +570,47 @@ function send(message) {
   const immediate = await send({ type: 'enqueue-mail-batch', payload: { ...personal, method: '즉시 발송', items: [recipients[1]] } });
   assert.equal(immediate.ok, true);
   verifyPersonalMime(rawMessages.at(-1), 1);
+  if (process.env.CMOE_ATTACHMENT_FIXTURES) {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const root = process.env.CMOE_ATTACHMENT_FIXTURES;
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'fixture.json'), 'utf8'));
+    const items = manifest.roster.map((row) => ({ email: row.email, subject: '가상 즉시 발송', body: '시험', recipientAttachments: row.files.map((name) => ({
+      name, type: 'application/pdf', data: fs.readFileSync(path.join(root, '가상 PDF', name)).toString('base64')
+    })) }));
+    const expected = new Map(items.map((item) => [item.email, item.recipientAttachments]));
+    const seen = new Set();
+    let files = 0;
+    global.fetch = async (url, options) => {
+      if (isGmailProfileRequest(url)) return gmailProfileResponse(options);
+      if (isSentRecordRequest(url)) return sentRecordResponse(url);
+      assert.match(String(url), /\/messages\/send$/);
+      const mime = Buffer.from(JSON.parse(options.body).raw, 'base64url').toString('utf8');
+      const address = mime.match(/^To: (.*)$/m)[1].trim();
+      assert.match(address, /@cmoe-test\.invalid$/);
+      assert.ok(!seen.has(address));
+      const got = [...mime.matchAll(/filename\*=UTF-8''([^\r\n]+)\r\nContent-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--/g)]
+        .map((m) => ({ name: decodeURIComponent(m[1]), data: m[2].replace(/\s/g, '') }));
+      assert.deepEqual(got, expected.get(address).map(({ name, data }) => ({ name, data })));
+      seen.add(address); files += got.length;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: `corpus-${seen.size}` }) };
+    };
+    data.mailBatches = [];
+    const clock = Date.now;
+    let offset = 0;
+    Date.now = () => clock() + offset;
+    try {
+      const enqueued = await send({ type: 'enqueue-mail-batch', payload: { ...personal, method: '즉시 발송', attachments: [], items } });
+      assert.equal(enqueued.ok, true, JSON.stringify(enqueued.error));
+      for (let i = 0; i < 350 && seen.size < 300; i++) {
+        offset += 10_000;
+        assert.equal((await send({ type: 'process-queue' })).ok, true);
+      }
+      assert.equal(seen.size, 300);
+      assert.equal(files, manifest.total_files);
+      assert.equal(data.mailBatches[0].completed, 300);
+      console.log(`Simulated Gmail immediate send: ${seen.size} recipients, ${files} exact MIME filenames and PDF byte matches.`);
+    } finally { Date.now = clock; }
+  }
   console.log('background attachment test passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

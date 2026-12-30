@@ -117,10 +117,24 @@ function enqueueJob_(job) {
     const createdDraftIds = [];
     const attachments = decodeAttachments_(job.attachments || []);
     const personal = job.items.some(function(item) { return item.recipientAttachmentRequired || item.recipientAttachments; });
+    const seenAddresses = new Set();
+    const seenFileNames = new Set();
+    const commonData = new Set((job.attachments || []).map(function(file) { return String(file.data || '').replace(/\s/g, ''); }));
     const personalAttachments = personal ? job.items.map(function(item) {
       if (!item.recipientAttachmentRequired || !Array.isArray(item.recipientAttachments) || !item.recipientAttachments.length) {
         throw serviceError_('INVALID_RECIPIENT_ATTACHMENT', '모든 예약 대상에 확인한 첨부파일이 필요합니다.');
       }
+      const address = String(item.email || '').trim().toLowerCase();
+      if (seenAddresses.has(address)) throw serviceError_('INVALID_RECIPIENT_ATTACHMENT', '대상별 첨부 작업에 중복 이메일이 있습니다.');
+      seenAddresses.add(address);
+      item.recipientAttachments.forEach(function(file) {
+        const name = String(file.name || '').trim().normalize('NFC').toLowerCase();
+        const data = String(file.data || '').replace(/\s/g, '');
+        if (!name || !data || seenFileNames.has(name) || commonData.has(data)) {
+          throw serviceError_('INVALID_RECIPIENT_ATTACHMENT', '대상별 파일이 비어 있거나 대상 또는 공통 첨부와 중복됩니다.');
+        }
+        seenFileNames.add(name);
+      });
       return decodeAttachments_((job.attachments || []).concat(item.recipientAttachments));
     }) : [];
     const inlineBlobs = {};
@@ -342,10 +356,12 @@ function normalizeSendIntervalMs_(value) {
 }
 
 function decodeAttachments_(attachments) {
+  if (!Array.isArray(attachments) || attachments.length > 100) throw serviceError_('INVALID_ATTACHMENTS', '첨부파일은 메일 한 통에 100개 이하여야 합니다.');
   let total = 0;
   return (attachments || []).map(function(item) {
     const data = String(item.data || '').replace(/\s/g, '');
-    total += Math.floor(data.length * 3 / 4);
+    if (data.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) throw serviceError_('INVALID_ATTACHMENTS', '첨부파일 데이터가 올바르지 않습니다.');
+    total += data.length * 3 / 4 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
     if (total > 18 * 1024 * 1024) throw serviceError_('ATTACHMENTS_TOO_LARGE', '온라인 예약 첨부파일 합계는 18MB 이하여야 합니다.');
     return Utilities.newBlob(Utilities.base64Decode(data), String(item.type || 'application/octet-stream'), String(item.name || 'attachment'));
   });
