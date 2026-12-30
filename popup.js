@@ -98,8 +98,108 @@ const state = {
 };
 
 const sendReviewState = { items: [], approved: new Set(), index: 0, senderEmail: '', method: '', scheduledAt: '', attachments: [], intervalSeconds: 5, resolve: null };
-let recipientAttachmentFiles = [];
+const createRecipientFileGroup = () => ({ id: makeId(), prefix: '', suffix: '', entries: [] });
+let recipientFileGroups = [];
+let recipientFilesBusy = false;
 let composeAttachmentBusy = false;
+
+function patchRecipientFileGroup(id, changes) {
+  recipientFileGroups = recipientFileGroups.map((group) => group.id === id ? { ...group, ...changes } : group);
+}
+
+function recipientFileSelection(groups = recipientFileGroups) {
+  const fileRules = new Map();
+  groups.forEach((group, index) => {
+    const rule = { prefix: group.prefix, suffix: group.suffix, label: `묶음 ${index + 1}` };
+    for (const { file } of group.entries) fileRules.set(file, rule);
+  });
+  return { files: [...fileRules.keys()], fileRules };
+}
+
+function renderRecipientFileGroups(note = '', openedId = '') {
+  if (!recipientFileGroups.length) recipientFileGroups = [createRecipientFileGroup()];
+  const container = $('#recipientAttachmentGroups');
+  const previousOpen = new Set([...container.querySelectorAll('details[open]')].map((item) => item.closest('[data-group-id]').dataset.groupId));
+  const template = $('#recipientAttachmentGroupTemplate');
+  container.replaceChildren(...recipientFileGroups.map((group, index) => {
+    const section = template.content.firstElementChild.cloneNode(true);
+    section.dataset.groupId = group.id;
+    section.querySelector('[data-group-title]').textContent = `파일 묶음 ${index + 1}`;
+    const prefix = section.querySelector('[data-group-prefix]');
+    const suffix = section.querySelector('[data-group-suffix]');
+    prefix.value = group.prefix;
+    suffix.value = group.suffix;
+    prefix.addEventListener('input', () => patchRecipientFileGroup(group.id, { prefix: prefix.value }));
+    suffix.addEventListener('input', () => patchRecipientFileGroup(group.id, { suffix: suffix.value }));
+    const picker = section.querySelector('[data-group-files]');
+    picker.id = index === 0 ? 'recipientAttachmentInput' : `recipientAttachmentInput-${group.id}`;
+    picker.addEventListener('change', () => {
+      const selected = [...picker.files];
+      picker.value = '';
+      if (selected.length) void addRecipientFileSelection(group.id, selected);
+    });
+    section.querySelector('[data-remove-group]').addEventListener('click', () => {
+      recipientFileGroups = recipientFileGroups.filter((item) => item.id !== group.id);
+      if (!recipientFileGroups.length) recipientFileGroups = [createRecipientFileGroup()];
+      renderRecipientFileGroups('묶음을 제거했습니다.');
+    });
+    const details = section.querySelector('[data-group-list]');
+    details.open = group.entries.length > 0 && (group.id === openedId || previousOpen.has(group.id));
+    details.querySelector('summary').textContent = `이 묶음의 파일 ${group.entries.length}개`;
+    const list = details.querySelector('[data-group-file-list]');
+    list.replaceChildren(...group.entries.map(({ file, fingerprint }) => {
+      const row = document.createElement('div'); row.className = 'attachment-item';
+      const name = document.createElement('span'); name.textContent = file.name;
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'ghost compact-action'; remove.textContent = '×';
+      remove.setAttribute('aria-label', `${file.name} 제거`);
+      remove.addEventListener('click', () => {
+        const current = recipientFileGroups.find((item) => item.id === group.id);
+        patchRecipientFileGroup(group.id, { entries: current.entries.filter((entry) => entry.fingerprint !== fingerprint) });
+        renderRecipientFileGroups('파일 1개를 제거했습니다.', group.id);
+      });
+      row.append(name, remove); return row;
+    }));
+    return section;
+  }));
+  const total = recipientFileGroups.reduce((sum, group) => sum + group.entries.length, 0);
+  $('#recipientAttachmentSelection').textContent = `${total ? `전체 ${total}개 파일` : '선택된 파일 없음'}${note ? ` · ${note}` : ''}`;
+  $('#addRecipientAttachmentGroup').disabled = recipientFileGroups.length >= 50;
+}
+
+async function addRecipientFileSelection(id, files) {
+  if (recipientFilesBusy || composeAttachmentBusy) return;
+  recipientFilesBusy = true;
+  let note = '';
+  $('#recipientAttachmentSelection').textContent = '추가할 파일을 확인하고 있습니다…';
+  refreshRecipientAttachmentOptions();
+  const composeButton = $('#composeAction');
+  composeButton.disabled = true;
+  try {
+    const all = recipientFileGroups.flatMap((group) => group.entries);
+    const seen = new Set(all.map((entry) => entry.fingerprint));
+    let size = all.reduce((sum, entry) => sum + entry.file.size, 0);
+    const additions = [];
+    let duplicates = 0;
+    for (const file of files) {
+      if (file.size < 1 || file.size > 18 * 1024 * 1024) throw new Error('빈 파일 또는 18MB를 넘는 파일은 추가할 수 없습니다.');
+      const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      const fingerprint = `${file.name.normalize('NFC').toLowerCase()}\0${bytesToBase64(new Uint8Array(digest))}`;
+      if (seen.has(fingerprint)) { duplicates++; continue; }
+      if (all.length + additions.length >= 1000 || size + file.size > 40 * 1024 * 1024) throw new Error('전체 묶음에 최대 1,000개, 총 40MB까지 추가할 수 있습니다.');
+      seen.add(fingerprint); size += file.size; additions.push({ file, fingerprint });
+    }
+    const current = recipientFileGroups.find((group) => group.id === id);
+    if (!current) return;
+    patchRecipientFileGroup(id, { entries: [...current.entries, ...additions] });
+    note = `${additions.length}개 추가${duplicates ? `, 중복 ${duplicates}개 제외` : ''}`;
+  } catch (error) { note = `추가하지 못했습니다. ${error.message}`; }
+  finally {
+    recipientFilesBusy = false;
+    renderRecipientFileGroups(note, id);
+    updateComposeState();
+  }
+}
 
 function refreshRecipientAttachmentOptions() {
   const select = $('#recipientAttachmentColumn');
@@ -108,7 +208,7 @@ function refreshRecipientAttachmentOptions() {
   select.replaceChildren(new Option('명단 열 선택', ''), ...columns.map((column) => new Option(column.name, column.id)));
   select.value = columns.some((column) => column.id === previous) ? previous
     : (columns.find((column) => /^(?:이름|성명|name)$/i.test(column.name.trim()))?.id || '');
-  $('#recipientAttachmentOptions').disabled = !$('#recipientAttachmentEnabled').checked;
+  $('#recipientAttachmentOptions').disabled = !$('#recipientAttachmentEnabled').checked || recipientFilesBusy;
   $('#recipientAttachmentPdfFields').hidden = !$('#recipientAttachmentCheckPdf').checked;
 }
 
@@ -116,8 +216,6 @@ function recipientAttachmentOptions() {
   return {
     enabled: $('#recipientAttachmentEnabled').checked,
     column: $('#recipientAttachmentColumn').value,
-    prefix: $('#recipientAttachmentPrefix').value,
-    suffix: $('#recipientAttachmentSuffix').value,
     checkPdf: $('#recipientAttachmentCheckPdf').checked,
     page: Number($('#recipientAttachmentPage').value),
     label: $('#recipientAttachmentLabel').value.trim()
@@ -1496,7 +1594,7 @@ function updateComposeState() {
     $('#composeHint').textContent = work.validation.errors[0] || `${recipientCount}명에게 지금 바로 발송합니다.`;
   }
   $('#composeHint').classList.toggle('error-text', work.validation.errors.length > 0);
-  $('#composeAction').disabled = composeAttachmentBusy || !work.validation.valid || (method === '예약 발송' && (!state.onlineSchedulerConfig?.url || !state.onlineSchedulerConfig?.secret || !state.onlineSchedulerConfig?.verifiedAt));
+  $('#composeAction').disabled = composeAttachmentBusy || recipientFilesBusy || !work.validation.valid || (method === '예약 발송' && (!state.onlineSchedulerConfig?.url || !state.onlineSchedulerConfig?.secret || !state.onlineSchedulerConfig?.verifiedAt));
   renderComposeVariableStatus();
   scheduleWorkspaceSave();
 }
@@ -3292,20 +3390,25 @@ function bindEvents() {
   }
   $('#recipientAttachmentEnabled').addEventListener('change', refreshRecipientAttachmentOptions);
   $('#recipientAttachmentCheckPdf').addEventListener('change', refreshRecipientAttachmentOptions);
-  $('#recipientAttachmentInput').addEventListener('change', (event) => {
-    recipientAttachmentFiles = [...(event.target.files || [])];
-    $('#recipientAttachmentSelection').textContent = recipientAttachmentFiles.length ? `파일 ${recipientAttachmentFiles.length}개 선택` : '선택된 파일 없음';
+  renderRecipientFileGroups();
+  $('#addRecipientAttachmentGroup').addEventListener('click', () => {
+    if (recipientFileGroups.length >= 50) return;
+    const added = createRecipientFileGroup();
+    recipientFileGroups = [...recipientFileGroups, added];
+    renderRecipientFileGroups();
+    document.querySelector(`[data-group-id="${added.id}"] [data-group-prefix]`)?.focus();
   });
   $('#reviewRecipientAttachments').addEventListener('click', async () => {
-    if (composeAttachmentBusy) return;
+    if (composeAttachmentBusy || recipientFilesBusy) return;
     const options = recipientAttachmentOptions();
+    const { files, fileRules } = recipientFileSelection();
     const button = $('#reviewRecipientAttachments');
     composeAttachmentBusy = true;
     button.disabled = true;
     button.textContent = '파일 확인 중…';
     $('#composeAction').disabled = true;
     try {
-      const result = await prepareRecipientAttachments(getCurrentWork(), options, recipientAttachmentFiles, [...state.attachments], (current, total) => {
+      const result = await prepareRecipientAttachments(getCurrentWork(), { ...options, fileRules }, files, [...state.attachments], (current, total) => {
         button.textContent = `파일 확인 중 (${current}/${total})`;
       });
       await reviewRecipientAttachmentResult(result, false, options);
@@ -3346,7 +3449,7 @@ function bindEvents() {
   $('#cancelSendReviewTop').addEventListener('click', () => finishSendReview(false));
   $('#sendReviewDialog').addEventListener('cancel', (event) => { event.preventDefault(); finishSendReview(false); });
   $('#composeAction').addEventListener('click', async () => {
-    if (composeAttachmentBusy) return;
+    if (composeAttachmentBusy || recipientFilesBusy) return;
     composeAttachmentBusy = true;
     $('#composeAction').disabled = true;
     try {
@@ -3357,11 +3460,12 @@ function bindEvents() {
       const count = work.items.length;
       const commonAttachments = [...state.attachments];
       const options = recipientAttachmentOptions();
-      const sourceFiles = recipientAttachmentFiles;
+      const sourceGroups = recipientFileGroups;
+      const { files, fileRules } = recipientFileSelection(sourceGroups);
       const composeSnapshot = JSON.stringify(input);
       const assertComposeUnchanged = () => {
         if (composeSnapshot !== JSON.stringify(getComposeInput()) || JSON.stringify(options) !== JSON.stringify(recipientAttachmentOptions()) ||
-            sourceFiles !== recipientAttachmentFiles || commonAttachments.length !== state.attachments.length || commonAttachments.some((file, index) => file !== state.attachments[index])) {
+            sourceGroups !== recipientFileGroups || commonAttachments.length !== state.attachments.length || commonAttachments.some((file, index) => file !== state.attachments[index])) {
           throw new Error('확인하는 동안 명단, 메일 내용 또는 첨부가 변경되었습니다. 다시 확인해주세요.');
         }
       };
@@ -3377,7 +3481,7 @@ function bindEvents() {
       let items = work.items;
       if (options.enabled) {
         $('#composeHint').textContent = '대상별로 첨부 파일을 확인하고 있습니다…';
-        const result = await prepareRecipientAttachments(work, options, sourceFiles, commonAttachments, (current, total) => {
+        const result = await prepareRecipientAttachments(work, { ...options, fileRules }, files, commonAttachments, (current, total) => {
           $('#composeHint').textContent = `대상별 첨부 확인 중 (${current}/${total})`;
         });
         assertComposeUnchanged();
@@ -3416,9 +3520,8 @@ function bindEvents() {
       });
       await refreshMailActivity();
       state.attachments = [];
-      recipientAttachmentFiles = [];
-      $('#recipientAttachmentInput').value = '';
-      $('#recipientAttachmentSelection').textContent = '선택된 파일 없음';
+      recipientFileGroups = sourceGroups.map((group) => ({ ...group, entries: [] }));
+      renderRecipientFileGroups();
       renderAttachments();
       const registrationDetail = method === '예약 발송'
         ? 'Gmail 초안 저장 완료 · 예약 시각에 발송한 뒤 보낸편지함 기록까지 확인합니다.'

@@ -82,6 +82,8 @@ p { margin: 0; }
 .recipient-attachment-settings fieldset { margin: 6px 0 0; padding: 8px; min-width: 0; border: 1px solid currentColor; }
 .recipient-attachment-fields:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 8px; }
 .recipient-attachment-fields > p { grid-column: 1 / -1; }
+.recipient-attachment-group { border: 1px solid currentColor; padding: 8px; margin: 8px 0; }
+.recipient-group-file-list { max-height: 210px; overflow: auto; }
 .recipient-attachment-errors:empty { display: none; }
 .recipient-attachment-errors, .recipient-attachment-table { max-height: 32vh; overflow: auto; overflow-wrap: anywhere; }
 .recipient-attachment-table table { width: 100%; text-align: left; border-collapse: collapse; }

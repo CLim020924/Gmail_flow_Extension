@@ -15,6 +15,11 @@ const rule = { prefix: '수료증_', suffix: '_최종' };
 const result = matchRecipientAttachments(people, files, rule);
 assert.deepEqual(result.errors, []);
 assert.deepEqual(result.groups.map((group) => group.files[0]), files.toReversed());
+const grouped = [{ name: 'A_김민수(경영기획팀).pdf' }, { name: '김민수(운영지원팀)_Z.pdf' }];
+const fileRules = new Map([[grouped[0], { prefix: 'A_', label: '묶음 1' }], [grouped[1], { suffix: '_Z', label: '묶음 2' }]]);
+assert.deepEqual(matchRecipientAttachments(people, grouped, { fileRules }).groups.map((group) => group.files[0]), grouped);
+assert.deepEqual(matchRecipientAttachments(people, grouped, { fileRules }).errors, []);
+assert.ok(matchRecipientAttachments(people, grouped, { fileRules: new Map([[grouped[0], { suffix: '_Z', label: '묶음 2' }]]) }).errors.some((error) => error.startsWith('묶음 2 · ')));
 for (const bad of ['수료증_김민수_최종.pdf', '수료증_김민수(운영지원팀)님_최종.pdf', '수료증_김민수(운영지원팀)_최종_다름.pdf']) {
   assert.ok(matchRecipientAttachments(people, [files[1], { name: bad }], rule).errors.length);
 }

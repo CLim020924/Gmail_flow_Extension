@@ -383,7 +383,7 @@
     return /[\uFFFD\p{Cf}\p{Co}]/u.test(text) ? '' : text.replace(/[^\p{L}\p{M}\p{N}]/gu, '');
   };
 
-  function matchRecipientAttachments(recipients, files, { prefix = '', suffix = '' } = {}) {
+  function matchRecipientAttachments(recipients, files, { prefix = '', suffix = '', fileRules = null } = {}) {
     const errors = [];
     const byIdentity = new Map();
     const emails = new Set();
@@ -400,24 +400,35 @@
       } else byIdentity.set(key, group);
       return group;
     });
-    prefix = String(prefix).normalize('NFC');
-    const suffixes = [...new Set(String(suffix).normalize('NFC').split(/\r?\n/).filter((tail) => tail.trim()))];
+    const compile = (rule) => ({ prefix: String(rule.prefix || '').normalize('NFC'), suffixes: [...new Set(String(rule.suffix || '').normalize('NFC').split(/\r?\n/).filter((tail) => tail.trim()))], label: rule.label || '' });
+    const defaultRule = compile({ prefix, suffix });
+    const cachedRules = new Map();
+    const filenames = new Set();
     for (const file of files) {
+      const duplicateKey = String(file.name).normalize('NFC').toLowerCase();
+      if (filenames.has(duplicateKey)) {
+        errors.push(`${file.name}: 이름이 같은 파일이 두 개 이상 있습니다. 잘못 선택한 파일을 제거해주세요.`);
+        continue;
+      }
+      filenames.add(duplicateKey);
+      const provided = fileRules?.get(file);
+      if (fileRules && !provided) { errors.push(`${file.name}: 파일 묶음을 찾지 못했습니다.`); continue; }
+      if (provided && !cachedRules.has(provided)) cachedRules.set(provided, compile(provided));
+      const { prefix, suffixes, label } = provided ? cachedRules.get(provided) : defaultRule;
+      const context = label ? `${label} · ${file.name}` : file.name;
       const stem = String(file.name).normalize('NFC').replace(/\.[^.]+$/, '');
       const tails = suffixes.length ? suffixes.filter((tail) => stem.endsWith(tail)) : [''];
       if (!stem.startsWith(prefix) || tails.length !== 1 || stem.length <= prefix.length + tails[0].length) {
-        errors.push(`${file.name}: 지정한 앞말·뒷말을 뗀 이름을 찾지 못했습니다.`);
+        errors.push(`${context}: 지정한 앞말·뒷말을 뗀 이름을 찾지 못했습니다.`);
         continue;
       }
       const key = attachmentIdentity(stem.slice(prefix.length, stem.length - tails[0].length));
       const recipient = byIdentity.get(key);
-      if (!recipient) errors.push(`${file.name}: 유일하게 일치하는 명단 이름이 없습니다.`);
+      if (!recipient) errors.push(`${context}: 유일하게 일치하는 명단 이름이 없습니다.`);
       else recipient.files.push(file);
     }
     for (const group of groups) {
       if (!group.files.length) errors.push(`${group.value || group.email || '이름 없음'}: 일치하는 파일이 없습니다.`);
-      const filenames = group.files.map((file) => String(file.name).normalize('NFC').toLowerCase());
-      if (new Set(filenames).size !== filenames.length) errors.push(`${group.value}: 같은 이름의 파일이 중복됩니다.`);
     }
     return { groups, errors };
   }

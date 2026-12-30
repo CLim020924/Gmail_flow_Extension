@@ -50,17 +50,50 @@ async function exerciseCorpus(host) {
   const root = process.env.CMOE_ATTACHMENT_FIXTURES;
   const manifest = JSON.parse(await fs.readFile(path.join(root, 'fixture.json'), 'utf8'));
   const fixtureFiles = new Set(manifest.roster.flatMap((row) => row.files));
+  const scratch = await fs.mkdtemp(path.join(app.getPath('temp'), 'cmoe-recipient-folders-'));
+  const fileSets = [];
+  for (const [index, tail] of manifest.tails.entries()) {
+    const folder = path.join(scratch, `group-${index + 1}`);
+    await fs.mkdir(folder);
+    const members = [...fixtureFiles].filter((name) => name.endsWith(`${tail}.pdf`));
+    fileSets.push(await Promise.all(members.map(async (name) => {
+      const out = path.join(folder, name);
+      await fs.copyFile(path.join(root, '가상 PDF', name), out); return out;
+    })));
+  }
+  const duplicate = path.join(scratch, 'group-2', path.basename(fileSets[0][0]));
+  const unwanted = path.join(scratch, 'group-2', 'Wrong-extra.pdf');
+  await fs.copyFile(fileSets[0][0], duplicate);
+  await fs.copyFile(fileSets[0][0], unwanted);
   const csv = (await fs.readFile(path.join(root, '명단.csv'), 'utf8')).replace(/^\uFEFF/, '');
   const preload = host.preloadPath;
   const win = new BrowserWindow({ show: false, webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   try {
     await win.loadFile(host.pagePath);
+    const js = (script) => win.webContents.executeJavaScript(script);
+    const ready = await js(`(async () => { const end = Date.now()+6000; while (!document.querySelector('[data-group-files]') && Date.now()<end) await new Promise((resolve)=>setTimeout(resolve,20)); document.querySelector('#recipientAttachmentEnabled').click(); return document.querySelectorAll('[data-group-files]').length; })()`);
+    assert.equal(ready, 1);
     const driver = win.webContents.debugger;
     driver.attach('1.3');
     try {
-      const { root: dom } = await driver.sendCommand('DOM.getDocument');
-      const { nodeId } = await driver.sendCommand('DOM.querySelector', { nodeId: dom.nodeId, selector: '#recipientAttachmentInput' });
-      await driver.sendCommand('DOM.setFileInputFiles', { nodeId, files: [...fixtureFiles].map((name) => path.join(root, '가상 PDF', name)) });
+      const selectFiles = async (index, files, count, note) => {
+        const { root: dom } = await driver.sendCommand('DOM.getDocument');
+        const { nodeId } = await driver.sendCommand('DOM.querySelector', { nodeId: dom.nodeId, selector: `#recipientAttachmentGroups section:nth-child(${index + 1}) [data-group-files]` });
+        assert.ok(nodeId, `File picker for group ${index+1} is missing`);
+        await driver.sendCommand('DOM.setFileInputFiles', { nodeId, files });
+        const result = await js(`(async () => { const end = Date.now()+15000; while (recipientFilesBusy && Date.now()<end) await new Promise((resolve)=>setTimeout(resolve,20)); return { count: recipientFileSelection().files.length, note: $('#recipientAttachmentSelection').textContent }; })()`);
+        assert.equal(result.count, count, result.note);
+        if (note) assert.ok(result.note.includes(note), result.note);
+      };
+      const split = Math.floor(fileSets[0].length / 2);
+      await selectFiles(0, fileSets[0].slice(0, split), split);
+      await selectFiles(0, fileSets[0].slice(split), fileSets[0].length);
+      await js(`$('#addRecipientAttachmentGroup').click()`);
+      await selectFiles(1, [...fileSets[1], duplicate, unwanted], fileSets[0].length + fileSets[1].length + 1, '중복 1개 제외');
+      const afterRemoval = await js(`document.querySelector('button[aria-label="Wrong-extra.pdf 제거"]').click(); recipientFileSelection().files.length`);
+      assert.equal(afterRemoval, fileSets[0].length + fileSets[1].length);
+      await js(`$('#addRecipientAttachmentGroup').click()`);
+      await selectFiles(2, fileSets[2], manifest.total_files);
     } finally { driver.detach(); }
     const result = await win.webContents.executeJavaScript(`(async () => { try {
       const manifest = ${JSON.stringify(manifest)};
@@ -71,8 +104,9 @@ async function exerciseCorpus(host) {
       email.role = 'email';
       const work = getCurrentWork();
       if (!work.validation.valid || work.items.length !== 300 || !column) throw new Error(JSON.stringify(work.validation.errors));
-      const files = [...document.querySelector('#recipientAttachmentInput').files];
-      const mode = { column: column.id, prefix: '', suffix: manifest.tails.join(String.fromCharCode(10)), label: '성명', page: 2 };
+      [...document.querySelectorAll('[data-group-suffix]')].forEach((field, index) => { field.value = manifest.tails[index]; field.dispatchEvent(new Event('input')); });
+      const { files, fileRules } = recipientFileSelection();
+      const mode = { column: column.id, fileRules, label: '성명', page: 2 };
       const results = [];
       for (const checkPdf of [false, true]) {
         const prepared = await prepareRecipientAttachments(work, { ...mode, checkPdf }, files, []);
@@ -87,6 +121,6 @@ async function exerciseCorpus(host) {
     } catch (error) { return { error: String(error.stack || error) }; } })()`);
     if (result?.error) throw new Error(result.error);
     assert.deepEqual(result, [false, true].map((checkPdf) => ({ checkPdf, recipients: 300, attachments: manifest.total_files })));
-    console.log('CMOE roster importer and attachment checks:', JSON.stringify(result));
-  } finally { win.destroy(); }
+    console.log('CMOE multiple folder selections, duplicate exclusion, individual removal, group rules and attachment checks:', JSON.stringify(result));
+  } finally { win.destroy(); await fs.rm(scratch, { recursive: true, force: true }); }
 }

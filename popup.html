@@ -110,21 +110,29 @@
             <label class="review-check"><input id="recipientAttachmentEnabled" type="checkbox"> 명단에 맞는 파일만 각 메일에 첨부</label>
             <fieldset id="recipientAttachmentOptions" disabled>
               <label class="field">비교할 명단 열<select id="recipientAttachmentColumn"></select></label>
-              <div class="recipient-attachment-fields">
-                <label class="field">파일명에서 뗄 앞말 (선택)<input id="recipientAttachmentPrefix" type="text" maxlength="160" placeholder="예: 2026 수료증_"></label>
-                <label class="field">파일명에서 뗄 뒷말 (선택, 종류마다 한 줄)<textarea id="recipientAttachmentSuffix" rows="2" maxlength="1800" placeholder="예: _2026_마지막 점검&#10;_2026_회계정리"></textarea></label>
-              </div>
+              <div id="recipientAttachmentGroups"></div>
+              <button id="addRecipientAttachmentGroup" type="button" class="button compact-action">＋ 파일 묶음 추가</button>
+              <p id="recipientAttachmentSelection" class="muted" aria-live="polite">선택된 파일 없음</p>
               <label class="review-check"><input id="recipientAttachmentCheckPdf" type="checkbox"> PDF 안의 이름도 확인</label>
               <div id="recipientAttachmentPdfFields" class="recipient-attachment-fields" hidden>
                 <label class="field">확인할 페이지<input id="recipientAttachmentPage" type="number" min="1" max="9999" step="1" value="1"></label>
                 <label class="field">이름 앞 항목명 (선택)<input id="recipientAttachmentLabel" type="text" maxlength="80" value="성명" placeholder="예: 성명"></label>
                 <p class="muted">예: <code>성명: 김민수(경영기획팀)</code>. 항목명을 비우면 이름만 적힌 한 줄 전체를 비교합니다. 스캔 PDF 및 PDF 이외 문서는 내부 검사에서 통과하지 않습니다.</p>
               </div>
-              <label class="field">대상별 파일 선택 / 교체<input id="recipientAttachmentInput" type="file" multiple></label>
-              <p id="recipientAttachmentSelection" class="muted" aria-live="polite">선택된 파일 없음</p>
               <button id="reviewRecipientAttachments" type="button" class="button compact-action">첨부 매칭 확인</button>
             </fieldset>
           </details>
+          <template id="recipientAttachmentGroupTemplate">
+            <section class="recipient-attachment-group">
+              <div class="attachment-heading"><strong data-group-title></strong><button type="button" class="ghost compact-action" data-remove-group>묶음 제거</button></div>
+              <div class="recipient-attachment-fields">
+                <label class="field">이 묶음의 공통 앞말<input data-group-prefix type="text" maxlength="160" placeholder="예: 수료증_"></label>
+                <label class="field">이 묶음의 공통 뒷말<textarea data-group-suffix rows="2" maxlength="1800" placeholder="예: _2026_회계정리 (확장자 제외)"></textarea></label>
+              </div>
+              <label class="field">이 묶음에 파일 추가<input data-group-files type="file" multiple></label>
+              <details data-group-list><summary></summary><div class="attachment-list recipient-group-file-list" data-group-file-list></div></details>
+            </section>
+          </template>
         </div>
         <p id="composeHint" class="muted">명단을 선택하거나 빈 초안 기능을 켜주세요.</p>
         <div class="footer-actions">
