@@ -26,7 +26,7 @@
     "appId": "kr.co.cmoe.workspace",
     "productSlug": "cmoe-workspace",
     "exeName": "CMOE Workspace.exe",
-    "version": "1.15.51",
+    "version": "1.15.55",
     "versionComparisonPolicy": "three numeric components; only a numerically newer installer may update; same-version reinstall and downgrade are blocked",
     "installScope": "per-user",
     "installDirectory": "%LOCALAPPDATA%/Programs/CMOE Workspace for new installs; an existing registered installation is updated in place",
@@ -95,19 +95,19 @@
     "evidencePaths": ["docs/relay/CMOE-Workspace-1.14.8-Restoration.md", "workspace/tests/standard-updater.test.js", "workspace/tests/update-data-backup.test.js", "workspace/tests/update-shutdown-policy.test.js", "workspace/build/update-e2e.config.js", "workspace/scripts/serve-update-e2e.js", "workspace/scripts/preflight-build.js"]
   },
   "delivery": {
-    "installerPath": "workspace/desktop-dist/CMOE-Workspace-Setup-1.15.51-Windows.exe",
-    "blockmapPath": "workspace/desktop-dist/CMOE-Workspace-Setup-1.15.51-Windows.exe.blockmap",
+    "installerPath": "workspace/desktop-dist/CMOE-Workspace-Setup-1.15.55-Windows.exe",
+    "blockmapPath": "workspace/desktop-dist/CMOE-Workspace-Setup-1.15.55-Windows.exe.blockmap",
     "latestYmlPath": "workspace/desktop-dist/latest.yml",
     "portablePath": null,
-    "version": "1.15.51",
+    "version": "1.15.55",
     "architecture": "x64",
-    "installerBytes": 111731569,
-    "installerSha256": "9B907BC49A45858225C5F4C28A0D5F18D2F7DE38D1652E088ED2ABF44C3B3926",
-    "blockmapBytes": 118309,
+    "installerBytes": 145625154,
+    "installerSha256": "F61E0FB4F8C0265D504AE571EEAA6386D7BB5BC6A9935D5FF11E390D245C7610",
+    "blockmapBytes": 152998,
     "actualSignatureStatus": "NotSigned (no trusted Windows code-signing certificate configured)",
     "sourceLicenseZip": null,
-    "localInstallResult": "all current Node tests, build preflight, 11-guide/215-step Electron UI smoke, and ASAR package inspection passed; the 1.15.51 installer was built and metadata matched; the isolated 1.15.46-to-1.15.47 standard-updater E2E remains the updater architecture baseline; production installation was not changed",
-    "siteDeploymentExplicitScope": "the user explicitly requested the missing roster filter and merge behavior be made available, continuing the existing update and deployment format",
-    "siteDeploymentResult": "published source and distribution releases cmoe-workspace-v1.15.51 and deployed Cresero Worker 033fd83a-1117-4613-9da2-d975de2e68b9; update.json, latest.yml, the download page, blockmap, release notes, and scheduler ZIP were verified; the full public installer redownload matched 111731569 bytes and SHA-256 9B907BC49A45858225C5F4C28A0D5F18D2F7DE38D1652E088ED2ABF44C3B3926"
+    "localInstallResult": "Node tests, PDF page IPC, build preflight and packaged 11-guide/215-step smoke passed; isolated 1.15.54 to 1.15.55 differential update, NSIS UI, three-window shutdown, automatic restart, backup and data marker, and desktop and Start Menu links verified; production installation not changed",
+    "siteDeploymentExplicitScope": "publish the per-recipient attachment and optional PDF page inspection Windows installer and in-app feed",
+    "siteDeploymentResult": "distribution release cmoe-workspace-v1.15.55; Cresero Worker 364ae072-d8b2-4d23-a435-29bef6bcf839; complete public installer SHA-256/SHA-512, update.json, latest.yml, prior/new blockmaps, Range 206, download page, and updated scheduler ZIP verified"
   }
 }

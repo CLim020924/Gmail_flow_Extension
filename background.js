@@ -512,6 +512,40 @@ function normalizeAttachments(input) {
   });
 }
 
+function prepareBatchAttachments(payload) {
+  const attachments = normalizeAttachments(payload.attachments);
+  const personal = payload.items.some((item) => item.recipientAttachments || item.recipientAttachmentRequired);
+  if (!personal) return { attachments, items: payload.items, personal };
+  const commonContent = new Set(attachments.map((file) => file.data));
+  const addresses = new Set();
+  const usedNames = new Set();
+  let batchBytes = 0;
+  const items = payload.items.map((item) => {
+    const email = String(item.email || '').trim().toLowerCase();
+    if (!GmailFlowCore.isValidEmail(email) || addresses.has(email) || !Array.isArray(item.recipientAttachments) || !item.recipientAttachments.length) {
+      throw new Error('대상별 첨부는 중복 없는 이메일과 모든 대상의 확인된 파일이 필요합니다.');
+    }
+    addresses.add(email);
+    const files = normalizeAttachments(item.recipientAttachments);
+    normalizeAttachments([...attachments, ...files]);
+    for (const file of files) {
+      const key = file.name.normalize('NFC').toLowerCase();
+      if (commonContent.has(file.data)) throw new Error('대상별 파일과 같은 파일이 공통 첨부에도 있습니다. 공통 첨부에서 제거해주세요.');
+      if (!file.size || usedNames.has(key)) throw new Error('대상별 첨부 파일이 비어 있거나 중복됩니다.');
+      usedNames.add(key);
+      batchBytes += file.size;
+    }
+    if (usedNames.size > MAX_ATTACHMENT_COUNT || batchBytes > 40 * 1024 * 1024) throw new Error('대상별 첨부는 한 작업에 100개, 총 40MB까지 추가할 수 있습니다.');
+    return { ...item, recipientAttachments: files, recipientAttachmentRequired: true };
+  });
+  return { attachments, items, personal };
+}
+
+function attachmentsForRecipient(common, item) {
+  if (item.recipientAttachmentRequired && !item.recipientAttachments?.length) throw new Error('대상별 첨부 파일을 찾을 수 없어 메일을 처리하지 않았습니다.');
+  return item.recipientAttachments ? normalizeAttachments([...(common || []), ...item.recipientAttachments]) : (common || []);
+}
+
 function createRawMessage(item, attachments = []) {
   const headers = [];
   if (item.email) headers.push(`To: ${safeHeader(item.email)}`);
@@ -620,6 +654,10 @@ async function updateDraftBatch(batchId, payload = {}) {
   const oldAttachments = Array.isArray(batch.attachments) ? batch.attachments : [];
   const candidates = batch.items.filter((item) => item.draftId);
   if (!candidates.length) throw new Error('수정할 수 있는 Gmail 초안이 없습니다.');
+  const commonContent = new Set(attachments.map((file) => file.data));
+  if (candidates.some((item) => item.recipientAttachments?.some((file) => commonContent.has(file.data)))) {
+    throw new Error('대상별 파일과 같은 파일을 공통 첨부에 넣을 수 없습니다.');
+  }
 
   const account = await verifiedGmailContext(batch.senderEmail);
   if (!batch.senderEmail) batch.senderEmail = account.email;
@@ -641,7 +679,7 @@ async function updateDraftBatch(batchId, payload = {}) {
     try {
       const draft = await account.request(`/drafts/${encodeURIComponent(item.draftId)}`, {
         method: 'PUT',
-        body: JSON.stringify({ message: { raw: createRawMessage(nextItem, attachments) } })
+        body: JSON.stringify({ message: { raw: createRawMessage(nextItem, attachmentsForRecipient(attachments, item)) } })
       });
       item.subject = nextItem.subject;
       item.body = nextItem.body;
@@ -659,7 +697,7 @@ async function updateDraftBatch(batchId, payload = {}) {
       }
       batch.draftEdit.updated += 1;
     } catch (error) {
-      item.attachments = oldAttachments;
+      item.attachments ??= oldAttachments;
       item.draftEditError = error?.status === 404
         ? 'Gmail에서 이미 전송되었거나 삭제된 초안입니다.'
         : (error?.message || '초안을 수정하지 못했습니다.');
@@ -784,10 +822,10 @@ async function processItem(batch, item, labelCache, request) {
       Object.assign(item, await verifySentRecord(item, request));
       item.status = 'completed';
     } else if (batch.method === '임시 저장') {
-      Object.assign(item, await createDraft(item, [batch.label], labelCache, batch.attachments, request));
+      Object.assign(item, await createDraft(item, [batch.label], labelCache, attachmentsForRecipient(batch.attachments, item), request));
       item.status = 'completed';
     } else if (batch.method === '즉시 발송') {
-      Object.assign(item, await sendMessage(item, batch.attachments, request));
+      Object.assign(item, await sendMessage(item, attachmentsForRecipient(batch.attachments, item), request));
       item.status = 'verifying';
       item.sentRecordState = 'checking';
       item.verificationAttempts = 0;
@@ -799,7 +837,7 @@ async function processItem(batch, item, labelCache, request) {
         item.error = verificationError?.message || 'Gmail 보낸편지함 기록을 확인하고 있습니다.';
       }
     } else if (previousStatus === 'queued') {
-      Object.assign(item, await createDraft(item, [batch.label, batch.scheduleLabel], labelCache, batch.attachments, request));
+      Object.assign(item, await createDraft(item, [batch.label, batch.scheduleLabel], labelCache, attachmentsForRecipient(batch.attachments, item), request));
       item.status = 'scheduled';
     } else if (previousStatus === 'scheduled') {
       Object.assign(item, await sendDraft(item, request));
@@ -1046,7 +1084,7 @@ async function resumeMailQueueAfterQuitCanceled() {
 }
 
 async function enqueueLocalBatch(payload) {
-  const attachments = normalizeAttachments(payload?.attachments);
+  const { attachments, items } = prepareBatchAttachments(payload);
   const batchId = await runMailBatchOperation(() => runAccountOperation(async () => {
     const account = await verifiedGmailContext(payload.senderEmail);
     const batches = await getBatches();
@@ -1073,7 +1111,7 @@ async function enqueueLocalBatch(payload) {
       failed: 0,
       createdAt,
       updatedAt: createdAt,
-      items: payload.items.map((item, index) => ({
+      items: items.map((item, index) => ({
         ...item,
         id: `${crypto.randomUUID()}-${index + 1}`,
         status: 'queued',
@@ -1100,12 +1138,19 @@ async function enqueueLocalBatch(payload) {
 }
 
 function mergeOnlineBatch(localBatch, remoteBatch) {
+  const localItems = new Map((localBatch?.items || []).map((item) => [item.id, item]));
   return {
     ...localBatch,
     ...remoteBatch,
     schedulerMode: 'online',
     onlineJobId: remoteBatch.onlineJobId || remoteBatch.id || localBatch?.onlineJobId || localBatch?.id,
     attachments: localBatch?.attachments || [],
+    items: (remoteBatch.items || []).map((item) => {
+      const previous = localItems.get(item.id);
+      return previous?.email === item.email && previous?.recipientAttachments?.length
+        ? { ...item, recipientAttachmentRequired: true, recipientAttachments: previous.recipientAttachments }
+        : item;
+    }),
     subjectTemplate: localBatch?.subjectTemplate || '',
     bodyTemplate: localBatch?.bodyTemplate || '',
     bodyHtmlTemplate: localBatch?.bodyHtmlTemplate || '',
@@ -1114,15 +1159,17 @@ function mergeOnlineBatch(localBatch, remoteBatch) {
 }
 
 async function enqueueOnlineBatch(payload) {
+  const prepared = prepareBatchAttachments(payload);
   const account = await verifiedGmailContext(payload.senderEmail);
   const config = await getOnlineSchedulerConfig();
   GmailFlowOnlineScheduler.validateConfig(config);
   if (!config.verifiedAt) throw new Error('설정에서 온라인 예약 발송 연결 테스트를 먼저 완료해주세요.');
   const health = assertOnlineDeliveryPolicy(await requestOnlineScheduler('health', {}, config));
+  if (prepared.personal && health.recipientAttachmentVersion !== 1) throw new Error('대상별 첨부로 예약하려면 최신 Apps Script로 갱신해야 합니다. 예약 초안은 생성하지 않았습니다.');
   const rich = payload.items.some((item) => item.bodyHtml);
   if (rich && health.richBodyVersion !== 1) throw new Error('서식 예약 발송을 지원하는 Apps Script로 갱신하고 연결 테스트를 다시 실행해주세요.');
   const inlineImages = new Map();
-  const items = rich ? payload.items.map((item) => {
+  const items = rich ? prepared.items.map((item) => {
     const { html, images } = GmailFlowCore.splitInlineImages(item.bodyHtml);
     let bodyHtml = html;
     for (const image of images) {
@@ -1131,8 +1178,8 @@ async function enqueueOnlineBatch(payload) {
       bodyHtml = bodyHtml.replace(`src="cid:${image.id}"`, `src="cid:${inlineImages.get(key).id}"`);
     }
     return { ...item, bodyHtml };
-  }) : payload.items;
-  const attachments = normalizeAttachments(payload?.attachments);
+  }) : prepared.items;
+  const { attachments } = prepared;
   const createdAt = nowIso();
   const jobId = crypto.randomUUID();
   const remoteBatch = await requestOnlineScheduler('enqueue', {
@@ -1157,6 +1204,7 @@ async function enqueueOnlineBatch(payload) {
     createdAt,
     updatedAt: createdAt,
     attachments,
+    ...(prepared.personal ? { items: prepared.items } : {}),
     subjectTemplate: String(payload.subjectTemplate ?? payload.subject ?? ''),
     bodyTemplate: String(payload.bodyTemplate ?? ''),
     bodyHtmlTemplate: String(payload.bodyHtmlTemplate ?? ''),

@@ -377,7 +377,65 @@
     return mergeStorageValue(baseline, localValue, latestValue);
   }
 
-  const api = { activeRows, createReviewApprovalSet, createSyncRevisionTracker, createVariableMap, createWorkItems, escapeMailText, extractVariables, getVariableNames, isValidEmail, mergeCloudStorageValue, normalizeCloudStorageValue, recoverExcelClipboardHtml, renderRichMail, renderText, reviewApprovalState, splitInlineImages, validateCompose, validateLabel };
+  // Keep the complete identity (including team/role); strip display punctuation, not letters or digits.
+  const attachmentIdentity = (value) => {
+    const text = cleanText(value).normalize('NFC');
+    return /[\uFFFD\p{Cf}\p{Co}]/u.test(text) ? '' : text.replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+  };
+
+  function matchRecipientAttachments(recipients, files, { prefix = '', suffix = '' } = {}) {
+    const errors = [];
+    const byIdentity = new Map();
+    const emails = new Set();
+    const groups = recipients.map((recipient, index) => {
+      const key = attachmentIdentity(recipient.value);
+      const email = cleanText(recipient.email).toLowerCase();
+      if (!key || !isValidEmail(email)) errors.push(`${index + 1}번째 대상: 이름과 받는 이메일이 모두 필요합니다.`);
+      if (emails.has(email)) errors.push(`${email}: 명단에 이메일이 중복됩니다.`);
+      emails.add(email);
+      const group = { ...recipient, key, files: [] };
+      if (byIdentity.has(key)) {
+        byIdentity.set(key, null);
+        errors.push(`${recipient.value}: 명단에서 구분할 수 없는 이름입니다.`);
+      } else byIdentity.set(key, group);
+      return group;
+    });
+    prefix = String(prefix).normalize('NFC');
+    suffix = String(suffix).normalize('NFC');
+    for (const file of files) {
+      const stem = String(file.name).normalize('NFC').replace(/\.[^.]+$/, '');
+      if (!stem.startsWith(prefix) || !stem.endsWith(suffix) || stem.length <= prefix.length + suffix.length) {
+        errors.push(`${file.name}: 지정한 앞말·뒷말을 뗀 이름을 찾지 못했습니다.`);
+        continue;
+      }
+      const key = attachmentIdentity(stem.slice(prefix.length, stem.length - suffix.length));
+      const recipient = byIdentity.get(key);
+      if (!recipient) errors.push(`${file.name}: 유일하게 일치하는 명단 이름이 없습니다.`);
+      else recipient.files.push(file);
+    }
+    for (const group of groups) {
+      if (!group.files.length) errors.push(`${group.value || group.email || '이름 없음'}: 일치하는 파일이 없습니다.`);
+      const filenames = group.files.map((file) => String(file.name).normalize('NFC').toLowerCase());
+      if (new Set(filenames).size !== filenames.length) errors.push(`${group.value}: 같은 이름의 파일이 중복됩니다.`);
+    }
+    return { groups, errors };
+  }
+
+  function verifyRecipientPdfLines(lines, { expected, identities, label }) {
+    const tag = attachmentIdentity(label);
+    // Match a complete field value, never a substring or a join across lines.
+    const fields = lines.flatMap((line) => {
+      if (!tag) return [attachmentIdentity(line)];
+      const colon = line.search(/[:：]/u);
+      return colon >= 0 && attachmentIdentity(line.slice(0, colon)) === tag ? [attachmentIdentity(line.slice(colon + 1))] : [];
+    });
+    if (tag) return fields.length === 1 && fields[0] === expected;
+    const known = new Set(identities);
+    const matching = fields.filter((field) => known.has(field));
+    return matching.length === 1 && matching[0] === expected;
+  }
+
+  const api = { activeRows, createReviewApprovalSet, createSyncRevisionTracker, createVariableMap, createWorkItems, escapeMailText, extractVariables, getVariableNames, isValidEmail, matchRecipientAttachments, mergeCloudStorageValue, normalizeCloudStorageValue, recoverExcelClipboardHtml, renderRichMail, renderText, reviewApprovalState, splitInlineImages, validateCompose, validateLabel, verifyRecipientPdfLines };
   globalScope.GmailFlowCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

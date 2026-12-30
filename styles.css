@@ -77,6 +77,15 @@ p { margin: 0; }
 .attachment-picker:focus-within { color: #202124; outline: 1px solid #80868b; outline-offset: 3px; }
 .attachment-picker > span { font-size: inherit; line-height: inherit; }
 .attachment-picker input { display: none; }
+.recipient-attachment-settings { margin-top: 8px; }
+.recipient-attachment-settings summary { cursor: pointer; }
+.recipient-attachment-settings fieldset { margin: 6px 0 0; padding: 8px; min-width: 0; border: 1px solid currentColor; }
+.recipient-attachment-fields:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 8px; }
+.recipient-attachment-fields > p { grid-column: 1 / -1; }
+.recipient-attachment-errors:empty { display: none; }
+.recipient-attachment-errors, .recipient-attachment-table { max-height: 32vh; overflow: auto; overflow-wrap: anywhere; }
+.recipient-attachment-table table { width: 100%; text-align: left; border-collapse: collapse; }
+.recipient-attachment-table th, .recipient-attachment-table td { padding: 5px; vertical-align: top; }
 .attachment-list { display: grid; gap: 5px; }
 .attachment-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px; border: 1px solid #e1e5eb; border-radius: 4px; background: #fafbfc; }
 .attachment-item span { min-width: 0; }

@@ -373,3 +373,9 @@
 - 자격을 갖춘 PDF 변환 경로에서 자동 대체를 선택하면 원본을 건드리지 않고 임시 PDF를 생성한다. 미리보기를 연 뒤 같은 PDF를 저장한다. 원본 글꼴 유지와 지원 형식의 수동 대체를 유지한다. Word 합성 문서로 Arial Unicode MS 및 두 번째 누락 글꼴, 원본 및 미리보기/저장 바이트 일치를 검증했다.
 - 운영과 분리된 1.15.53 → 1.15.54 시험판에서 증분 다운로드, 앱 소유 창 3개 종료, NSIS 진행 창, 자동 재실행과 합성 저장 표식·백업·바탕화면/시작 메뉴 바로가기 보존을 확인했다. 실제 운영 사용자 환경은 변경하지 않았다.
 - `CLim020924/cresero-downloads:cmoe-workspace-v1.15.54`, `cresero-main` Worker `75582c21-a3e3-44ea-9c54-6da9557da7fa` 100%. 공개 설치 파일 전체 재다운로드 111,782,395 bytes, SHA-256 `CDD222F696A75F5E9C452958BC0720C91BDBBD03B6406ABA88147286970A6EB4`, FileVersion 1.15.54, Authenticode `NotSigned`. 표준 피드 SHA-512·Range 206·구/신 blockmap을 검증했다. 배포 의존성 감사에서 기존 electron-updater 경유 moderate semver 경고를 확인했으며 업데이터를 교체하지 않았다.
+
+## 1.15.55 대상별 첨부와 PDF 페이지 검사
+
+- 명단의 열로 대상별 파일을 매칭하고 선택한 PDF 페이지의 이름까지 확인하는 기능을 배포했다. 단위 시험, Electron PDF 페이지·IPC 검증 및 패키징된 앱의 11개 가이드/215단계 스모크를 통과했다. 실제 Gmail 발송이나 운영 Apps Script 배포는 하지 않았다.
+- 분리된 1.15.54 → 1.15.55에서 세 창 종료, 증분 다운로드, NSIS 진행 창, 자동 재실행, 저장 표식과 로컬 백업, 바탕화면·시작 메뉴 바로가기와 재실행 후 중복 업데이트 없음 확인.
+- 배포 Release `CLim020924/cresero-downloads:cmoe-workspace-v1.15.55`, `cresero-main` Worker `364ae072-d8b2-4d23-a435-29bef6bcf839` 100%. 파일 145,625,154 bytes, SHA-256 `F61E0FB4F8C0265D504AE571EEAA6386D7BB5BC6A9935D5FF11E390D245C7610`, FileVersion/ProductVersion 1.15.55, Authenticode `NotSigned`. 공개 전체 재다운로드와 표준 피드 SHA-512, Range 206, 구/신 blockmap, Apps Script ZIP을 검증했다.

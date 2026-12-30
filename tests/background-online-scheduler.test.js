@@ -31,6 +31,7 @@ global.chrome = {
 
 let remoteStatus = 'scheduled';
 let richBodyVersion = 1;
+let recipientAttachmentVersion = 0;
 global.fetch = async (url, options = {}) => {
   if (String(url).endsWith('/gmail/v1/users/me/profile')) {
     return { ok: true, status: 200, text: async () => JSON.stringify({ emailAddress: senderEmail }) };
@@ -38,7 +39,7 @@ global.fetch = async (url, options = {}) => {
   assert.match(String(url), /^https:\/\/script\.google\.com\//);
   const request = JSON.parse(options.body);
   scriptRequests.push(request);
-  if (request.action === 'health') return response({ senderEmail, triggerReady: true, deliveryPolicyVersion: 3, richBodyVersion, sendIntervalMs: 5000, configurableSendInterval: true });
+  if (request.action === 'health') return response({ senderEmail, triggerReady: true, deliveryPolicyVersion: 3, richBodyVersion, recipientAttachmentVersion, sendIntervalMs: 5000, configurableSendInterval: true });
   if (request.action === 'enqueue') return response(remoteJob(request.job));
   if (request.action === 'status') return response({ jobs: [remoteJob({ id: request.jobIds[0], name: '온라인 테스트', senderEmail, scheduledAt: '2030-01-01T00:00:00.000Z', items: [{ id: 'item-1', email: 'to@example.com', subject: '제목', body: '본문', variables: {} }] })], checkedAt: new Date().toISOString() });
   if (request.action === 'cancel') { remoteStatus = 'canceled'; return response(remoteJob({ id: request.jobId, name: '온라인 테스트', senderEmail, scheduledAt: '2030-01-01T00:00:00.000Z', items: [{ id: 'item-1', email: 'to@example.com', subject: '제목', body: '본문', variables: {} }] })); }
@@ -51,7 +52,7 @@ function response(dataValue) {
 
 function remoteJob(job) {
   const status = remoteStatus;
-  const items = (job.items || []).map((item) => ({ ...item, status, attempts: 0, error: '', draftId: 'draft-1', scheduledAt: job.scheduledAt }));
+  const items = (job.items || []).map(({ recipientAttachments, ...item }) => ({ ...item, ...(recipientAttachments ? { recipientAttachmentNames: recipientAttachments.map((file) => file.name) } : {}), status, attempts: 0, error: '', draftId: 'draft-1', scheduledAt: job.scheduledAt }));
   return {
     id: job.id, onlineJobId: job.id, schedulerMode: 'online', name: job.name,
     method: '예약 발송', senderEmail: job.senderEmail, scheduledAt: job.scheduledAt, sendIntervalMs: job.sendIntervalMs,
@@ -110,6 +111,13 @@ function send(message) {
   assert.equal(canceled.ok, true);
   assert.equal(canceled.data.status, 'canceled');
   assert.equal(data.mailBatches[0].status, 'canceled');
+  const personal = { ...request, payload: { ...request.payload, items: [{ ...request.payload.items[0], recipientAttachments: [{ name: 'person.pdf', data: 'cGRm' }] }] } };
+  assert.equal((await send(personal)).ok, false);
+  assert.equal(scriptRequests.filter((entry) => entry.action === 'enqueue').length, 1, 'old Apps Script must not create drafts missing private files');
+  recipientAttachmentVersion = 1;
+  const scheduledPersonal = await send(personal);
+  assert.equal(scheduledPersonal.ok, true);
+  assert.equal(scheduledPersonal.data.items[0].recipientAttachments[0].name, 'person.pdf', 'local retry metadata survives without file bytes in the remote status');
   console.log('background online scheduler test passed');
 })().catch((error) => {
   console.error(error);

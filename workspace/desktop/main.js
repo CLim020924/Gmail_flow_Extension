@@ -3718,6 +3718,7 @@ app.whenReady().then(async () => {
               roster: Boolean(document.querySelector('#rosterTable') && document.querySelector('#pasteTable')),
               sendModes: document.querySelector('#sendMethod')?.options.length === 3,
               attachments: Boolean(document.querySelector('#attachmentInput')?.multiple),
+              recipientAttachments: Boolean(document.querySelector('#recipientAttachmentInput')?.multiple && document.querySelector('#recipientAttachmentPage')?.min === '1' && typeof window.gmailFlowDesktop?.readAttachmentPdfPage === 'function'),
               history: Boolean(document.querySelector('[data-page="history"]')),
               queue: Boolean(document.querySelector('[data-page="queue"]')),
               workspaceReturn: !document.querySelector('#openWorkspaceButton')?.hidden,
@@ -3726,6 +3727,22 @@ app.whenReady().then(async () => {
           })()
         `);
         if (!Object.values(standaloneResult).every(Boolean)) throw new Error(`Standalone Gmail Flow smoke failed: ${JSON.stringify(standaloneResult)}`);
+        const { PDFDocument, StandardFonts } = require('./vendor/pdf-lib.min.js');
+        const attachmentPdf = await PDFDocument.create();
+        const attachmentFont = await attachmentPdf.embedFont(StandardFonts.Helvetica);
+        attachmentPdf.addPage().drawText('Name: Alex Kim (Operations)', { font: attachmentFont });
+        attachmentPdf.addPage().drawText('Name: Alex Kim (Planning)', { font: attachmentFont });
+        const fixtureBytes = Array.from(await attachmentPdf.save());
+        const attachmentSmoke = await standalone.webContents.executeJavaScript(`(async () => {
+          const bytes = Uint8Array.from(${JSON.stringify(fixtureBytes)});
+          const file = new File([bytes], 'Cert_Alex Kim (Planning).pdf', { type: 'application/pdf' });
+          const work = { items: [{ type: 'roster', email: 'planning@example.com' }], validation: { rows: [{ name: 'Alex Kim (Planning)' }] } };
+          const options = { column: 'name', prefix: 'Cert_', suffix: '', checkPdf: true, label: 'Name', page: 2 };
+          const correct = await prepareRecipientAttachments(work, options, [file], []);
+          const wrong = await prepareRecipientAttachments(work, { ...options, page: 1 }, [file], []);
+          return { correct: !correct.errors.length && correct.items[0]?.recipientAttachments[0]?.size === bytes.length, blocked: wrong.errors.length === 1 };
+        })()`);
+        if (!attachmentSmoke.correct || !attachmentSmoke.blocked) throw new Error(`Recipient PDF attachment smoke failed: ${JSON.stringify(attachmentSmoke)}`);
         const verifyFlowFormatting = () => standalone.webContents.executeJavaScript(`(async () => { try {
           const assert = (condition, label) => { if (!condition) throw new Error('Gmail Flow formatting: ' + label); };
           const highlight = (id) => {

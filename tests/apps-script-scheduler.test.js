@@ -207,4 +207,21 @@ const canceled = post({ action: 'cancel', secret: setup.secret, jobId: 'job-2' }
 assert.equal(canceled.data.status, 'canceled');
 assert.equal(drafts.size, 0);
 
+const personalFile = { name: 'planning.pdf', type: 'application/pdf', data: 'cGxhbm5pbmc=' };
+const personalJob = { ...job, id: 'job-personal', scheduledAt: '2026-11-12T00:11:00.000Z', items: [
+  { id: 'plan', email: 'planning@example.com', recipientAttachmentRequired: true, recipientAttachments: [personalFile] },
+  { id: 'ops', email: 'operations@example.com', recipientAttachmentRequired: true, recipientAttachments: [{ ...personalFile, name: 'operations.pdf', data: 'b3Bz' }] }
+] };
+const missingFile = { ...personalJob, items: [personalJob.items[0], { ...personalJob.items[1], recipientAttachments: [] }] };
+assert.equal(post({ action: 'enqueue', secret: setup.secret, job: missingFile }).ok, false);
+assert.equal(drafts.size, 0, 'validate the whole personal job before creating any Gmail draft');
+const accepted = post({ action: 'enqueue', secret: setup.secret, job: personalJob });
+assert.equal(accepted.ok, true);
+const personalDrafts = [...drafts.values()];
+assert.deepEqual(personalDrafts.map(({ to, options }) => [to, Array.from(options.attachments, (file) => file.name)]), [
+  ['planning@example.com', ['planning.pdf']], ['operations@example.com', ['operations.pdf']]
+]);
+assert.equal(accepted.data.items[0].recipientAttachmentRequired, true);
+assert.equal(accepted.data.items[0].recipientAttachments, undefined, 'Apps Script must not persist attachment bytes in its status data');
+
 console.log('apps-script scheduler tests passed');

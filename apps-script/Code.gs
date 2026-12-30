@@ -98,6 +98,7 @@ function health_() {
     sendIntervalMs: GF_CONFIG.defaultSendIntervalMs,
     configurableSendInterval: true,
     richBodyVersion: 1,
+    recipientAttachmentVersion: 1,
     checkedAt: new Date().toISOString()
   };
 }
@@ -115,6 +116,13 @@ function enqueueJob_(job) {
     }
     const createdDraftIds = [];
     const attachments = decodeAttachments_(job.attachments || []);
+    const personal = job.items.some(function(item) { return item.recipientAttachmentRequired || item.recipientAttachments; });
+    const personalAttachments = personal ? job.items.map(function(item) {
+      if (!item.recipientAttachmentRequired || !Array.isArray(item.recipientAttachments) || !item.recipientAttachments.length) {
+        throw serviceError_('INVALID_RECIPIENT_ATTACHMENT', '모든 예약 대상에 확인한 첨부파일이 필요합니다.');
+      }
+      return decodeAttachments_((job.attachments || []).concat(item.recipientAttachments));
+    }) : [];
     const inlineBlobs = {};
     const inlineImages = job.inlineImages || [];
     if (!Array.isArray(inlineImages) || inlineImages.length > 3) throw serviceError_('INVALID_INLINE_IMAGE', '본문 사진은 3장까지만 등록할 수 있습니다.');
@@ -138,7 +146,7 @@ function enqueueJob_(job) {
     };
     try {
       (job.items || []).forEach(function(item, index) {
-        const options = { attachments: attachments };
+        const options = { attachments: personal ? personalAttachments[index] : attachments };
         if (item.bodyHtml) {
           const references = String(item.bodyHtml).match(/src="cid:inline[1-3]"/g) || [];
           options.htmlBody = String(item.bodyHtml);
@@ -156,6 +164,7 @@ function enqueueJob_(job) {
         stored.items.push({
           id: String(item.id || (job.id + '-' + (index + 1))), email: String(item.email || ''),
           subject: String(item.subject || ''), body: String(item.body || ''), variables: item.variables || {},
+          ...(personal ? { recipientAttachmentRequired: true, recipientAttachmentNames: item.recipientAttachments.map(function(file) { return String(file.name); }) } : {}),
           status: 'scheduled', attempts: 0, error: '', draftId: draft.getId(), messageId: '', threadId: '',
           scheduledAt: stored.scheduledAt, createdAt: stored.createdAt, updatedAt: stored.createdAt
         });

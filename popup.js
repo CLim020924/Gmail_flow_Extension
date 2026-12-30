@@ -97,7 +97,104 @@ const state = {
   draftEditBatchId: ''
 };
 
-const sendReviewState = { items: [], approved: new Set(), index: 0, senderEmail: '', method: '', scheduledAt: '', attachmentCount: 0, intervalSeconds: 5, resolve: null };
+const sendReviewState = { items: [], approved: new Set(), index: 0, senderEmail: '', method: '', scheduledAt: '', attachments: [], intervalSeconds: 5, resolve: null };
+let recipientAttachmentFiles = [];
+let composeAttachmentBusy = false;
+
+function refreshRecipientAttachmentOptions() {
+  const select = $('#recipientAttachmentColumn');
+  const previous = select.value;
+  const columns = state.columns.filter((column) => column.name?.trim() && !['excluded', 'email'].includes(column.role));
+  select.replaceChildren(new Option('명단 열 선택', ''), ...columns.map((column) => new Option(column.name, column.id)));
+  select.value = columns.some((column) => column.id === previous) ? previous
+    : (columns.find((column) => /^(?:이름|성명|name)$/i.test(column.name.trim()))?.id || '');
+  $('#recipientAttachmentOptions').disabled = !$('#recipientAttachmentEnabled').checked;
+  $('#recipientAttachmentPdfFields').hidden = !$('#recipientAttachmentCheckPdf').checked;
+}
+
+function recipientAttachmentOptions() {
+  return {
+    enabled: $('#recipientAttachmentEnabled').checked,
+    column: $('#recipientAttachmentColumn').value,
+    prefix: $('#recipientAttachmentPrefix').value,
+    suffix: $('#recipientAttachmentSuffix').value,
+    checkPdf: $('#recipientAttachmentCheckPdf').checked,
+    page: Number($('#recipientAttachmentPage').value),
+    label: $('#recipientAttachmentLabel').value.trim()
+  };
+}
+
+async function prepareRecipientAttachments(work, options, files, common, progress = () => {}) {
+  if (!options.column) throw new Error('대상별 첨부와 비교할 명단 열을 선택해주세요.');
+  if (!files.length || files.length > 100) throw new Error('대상별 파일을 1~100개 선택해주세요.');
+  if (files.some((file) => !file.size) || files.reduce((sum, file) => sum + file.size, 0) > 40 * 1024 * 1024) throw new Error('빈 파일을 제외하고 대상별 파일을 총 40MB 이하로 선택해주세요.');
+  if (work.items.some((item) => item.type !== 'roster') || !work.items.length) throw new Error('대상별 첨부는 받는 사람이 있는 명단 작업에서만 사용할 수 있습니다. 빈 초안 설정을 꺼주세요.');
+  if (options.checkPdf && (!window.gmailFlowDesktop?.readAttachmentPdfPage || !Number.isInteger(options.page) || options.page < 1 || options.page > 9999)) {
+    throw new Error('PDF 내부 검사는 CMOE Workspace에서 1~9999쪽 중 한 페이지를 지정해주세요.');
+  }
+  const recipients = work.items.map((item, index) => ({ email: item.email, value: work.validation.rows[index]?.[options.column] || '' }));
+  const result = GmailFlowCore.matchRecipientAttachments(recipients, files, options);
+  const commonSize = common.reduce((sum, file) => sum + file.size, 0);
+  const commonContent = new Set(common.map((file) => file.data));
+  const identities = result.groups.map((group) => group.key);
+  const checked = [];
+  let checkedFiles = 0;
+  if (result.errors.length) return result;
+  for (const [index, group] of result.groups.entries()) {
+    const data = [];
+    if (group.files.length + common.length > 100 || group.files.reduce((sum, file) => sum + file.size, commonSize) > 18 * 1024 * 1024) {
+      result.errors.push(`${group.value}: 공통과 대상별 첨부를 합쳐 메일당 18MB, 100개 이하여야 합니다.`);
+      continue;
+    }
+    for (const file of group.files) {
+      progress(++checkedFiles, files.length);
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (bytes.length !== file.size) throw new Error('선택한 뒤 파일 크기가 바뀌었습니다. 다시 선택해주세요.');
+        if (options.checkPdf) {
+          if (!/\.pdf$/i.test(file.name)) throw new Error('PDF가 아니어서 내부 이름을 확인할 수 없습니다.');
+          const outcome = await window.gmailFlowDesktop.readAttachmentPdfPage(bytes, options.page);
+          if (!outcome?.ok) throw new Error(outcome?.error || '지정한 페이지를 읽지 못했습니다.');
+          if (!GmailFlowCore.verifyRecipientPdfLines(outcome.lines, { expected: group.key, identities, label: options.label })) {
+            throw new Error(`${options.page}쪽에서 이름을 하나로 확정하지 못했거나 명단과 다릅니다.`);
+          }
+        }
+        const encoded = bytesToBase64(bytes);
+        if (commonContent.has(encoded)) throw new Error('같은 파일이 공통 첨부에도 있습니다. 공통 첨부에서 제거해주세요.');
+        data.push({ id: makeId(), name: file.name, type: file.type || 'application/octet-stream', size: bytes.length, data: encoded });
+      } catch (error) {
+        result.errors.push(`${file.name}: ${error.message || '파일을 읽을 수 없습니다.'}`);
+      }
+    }
+    checked.push({ ...work.items[index], recipientAttachments: data, recipientAttachmentRequired: true });
+  }
+  result.items = checked;
+  return result;
+}
+
+function reviewRecipientAttachmentResult(result, continueToSend, options) {
+  const dialog = $('#recipientAttachmentReview');
+  $('#recipientAttachmentErrors').replaceChildren(...result.errors.map((error) => {
+    const li = document.createElement('li'); li.textContent = error; return li;
+  }));
+  $('#recipientAttachmentReviewRows').replaceChildren(...result.groups.map((group) => {
+    const row = document.createElement('tr');
+    [group.value || '—', group.email || '—', group.files.map((file) => file.name).join('\n') || '미매칭'].forEach((value) => {
+      const cell = document.createElement('td'); cell.textContent = value; cell.style.whiteSpace = 'pre-line'; row.append(cell);
+    });
+    return row;
+  }));
+  $('#recipientAttachmentReviewSummary').textContent = result.errors.length
+    ? `확인 필요 ${result.errors.length}건 · 문제가 남아 있으면 이 작업을 등록하지 않습니다.`
+    : `${result.groups.length}명 매칭 완료${options.checkPdf ? ` · PDF ${options.page}쪽 이름 일치` : ' · 파일명 일치'}. 받는 이메일과 파일을 확인해주세요.`;
+  $('#acceptRecipientAttachments').hidden = !continueToSend || Boolean(result.errors.length);
+  $('#acceptRecipientAttachments').disabled = !continueToSend || Boolean(result.errors.length);
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => dialog.addEventListener('close', () => {
+    resolve(continueToSend && !result.errors.length && dialog.returnValue === 'accept');
+  }, { once: true }));
+}
 const WORKSPACE_DRAFT_KEY = 'workspaceDraft';
 const DATA_STORAGE_MODE_KEY = 'dataStorageMode';
 const CLOUD_SYNC_META_KEY = 'cloudSyncMeta';
@@ -1368,6 +1465,7 @@ async function initializeCloudSync({ interactive = false, firstActivation = fals
 function updateComposeState() {
   ensureRosterRowIds();
   updateActiveRosterText();
+  refreshRecipientAttachmentOptions();
   const method = $('#sendMethod').value;
   const work = getCurrentWork();
   const rosterItems = work.items.filter((item) => item.type === 'roster');
@@ -1398,7 +1496,7 @@ function updateComposeState() {
     $('#composeHint').textContent = work.validation.errors[0] || `${recipientCount}명에게 지금 바로 발송합니다.`;
   }
   $('#composeHint').classList.toggle('error-text', work.validation.errors.length > 0);
-  $('#composeAction').disabled = !work.validation.valid || (method === '예약 발송' && (!state.onlineSchedulerConfig?.url || !state.onlineSchedulerConfig?.secret || !state.onlineSchedulerConfig?.verifiedAt));
+  $('#composeAction').disabled = composeAttachmentBusy || !work.validation.valid || (method === '예약 발송' && (!state.onlineSchedulerConfig?.url || !state.onlineSchedulerConfig?.secret || !state.onlineSchedulerConfig?.verifiedAt));
   renderComposeVariableStatus();
   scheduleWorkspaceSave();
 }
@@ -2639,7 +2737,8 @@ function showHistoryMessage(itemId) {
   $('#historyMessageRecipient').textContent = `받는 사람: ${recipient || '없음'}`;
   renderFlowMailBody($('#historyMessageBody'), item.bodyHtml || !batch.bodyHtmlTemplate ? item : { ...item, bodyHtml: GmailFlowCore.renderRichMail(batch.bodyHtmlTemplate, item.variables || {}, batch.postscriptTemplate) });
   const attachmentBlock = $('#historyMessageAttachmentsBlock');
-  const attachments = item.attachments || batch.attachments || [];
+  const personal = item.recipientAttachments || (item.recipientAttachmentNames || []).map((name) => ({ name }));
+  const attachments = [...(item.attachments || batch.attachments || []), ...personal];
   attachmentBlock.hidden = attachments.length === 0;
   $('#historyMessageAttachments').replaceChildren(...attachments.map((attachment) => {
     const chip = document.createElement('span');
@@ -2664,7 +2763,10 @@ function renderSendReviewItem() {
   if (!item) return;
   const approval = GmailFlowCore.reviewApprovalState(sendReviewState.items.length, sendReviewState.approved);
   $('#sendReviewRecipient').value = String(sendReviewState.index);
-  $('#sendReviewProgress').textContent = `${approval.approvedCount}/${sendReviewState.items.length}명 확인 · ${sendReviewState.index + 1}/${sendReviewState.items.length}${sendReviewState.attachmentCount ? ` · 첨부 ${sendReviewState.attachmentCount}개` : ''}`;
+  const attachments = [...sendReviewState.attachments, ...(item.recipientAttachments || [])];
+  $('#sendReviewProgress').textContent = `${approval.approvedCount}/${sendReviewState.items.length}명 확인 · ${sendReviewState.index + 1}/${sendReviewState.items.length}${attachments.length ? ` · 첨부 ${attachments.length}개` : ''}`;
+  $('#sendReviewAttachments').hidden = !attachments.length;
+  $('#sendReviewAttachments').textContent = attachments.length ? `첨부: ${attachments.map((file) => file.name).join(', ')}` : '';
   $('#sendReviewSubject').textContent = item.subject || '(제목 없음)';
   $('#sendReviewSender').textContent = sendReviewState.senderEmail ? `나 <${sendReviewState.senderEmail}>` : '나';
   $('#sendReviewTo').textContent = `받는 사람: ${item.email || '없음'}`;
@@ -2704,7 +2806,7 @@ function openSendReview(items, method, scheduledAt, senderEmail, attachments = s
   sendReviewState.senderEmail = senderEmail;
   sendReviewState.method = method;
   sendReviewState.scheduledAt = scheduledAt;
-  sendReviewState.attachmentCount = Array.isArray(attachments) ? attachments.length : 0;
+  sendReviewState.attachments = Array.isArray(attachments) ? attachments : [];
   sendReviewState.intervalSeconds = 5;
   $('#sendReviewIntervalSeconds').value = '5';
   $('#sendReviewTitle').textContent = method === '예약 발송' ? '예약 발송 최종 확인' : '즉시 발송 최종 확인';
@@ -3184,6 +3286,32 @@ function bindEvents() {
     state.attachments.splice(Number(button.dataset.removeAttachment), 1);
     renderAttachments();
   });
+  if (!window.gmailFlowDesktop?.readAttachmentPdfPage) {
+    $('#recipientAttachmentCheckPdf').disabled = true;
+    $('#recipientAttachmentCheckPdf').parentElement.title = 'PDF 내부 검사는 CMOE Workspace에서 지원합니다.';
+  }
+  $('#recipientAttachmentEnabled').addEventListener('change', refreshRecipientAttachmentOptions);
+  $('#recipientAttachmentCheckPdf').addEventListener('change', refreshRecipientAttachmentOptions);
+  $('#recipientAttachmentInput').addEventListener('change', (event) => {
+    recipientAttachmentFiles = [...(event.target.files || [])];
+    $('#recipientAttachmentSelection').textContent = recipientAttachmentFiles.length ? `파일 ${recipientAttachmentFiles.length}개 선택` : '선택된 파일 없음';
+  });
+  $('#reviewRecipientAttachments').addEventListener('click', async () => {
+    if (composeAttachmentBusy) return;
+    const options = recipientAttachmentOptions();
+    const button = $('#reviewRecipientAttachments');
+    composeAttachmentBusy = true;
+    button.disabled = true;
+    button.textContent = '파일 확인 중…';
+    $('#composeAction').disabled = true;
+    try {
+      const result = await prepareRecipientAttachments(getCurrentWork(), options, recipientAttachmentFiles, [...state.attachments], (current, total) => {
+        button.textContent = `파일 확인 중 (${current}/${total})`;
+      });
+      await reviewRecipientAttachmentResult(result, false, options);
+    } catch (error) { await showAlert(error.message, '대상별 첨부 확인'); }
+    finally { composeAttachmentBusy = false; button.disabled = false; button.textContent = '첨부 매칭 확인'; updateComposeState(); }
+  });
   $('#draftEditAttachmentInput').addEventListener('change', async (event) => {
     await addDraftEditAttachments([...(event.target.files || [])]);
     event.target.value = '';
@@ -3218,37 +3346,56 @@ function bindEvents() {
   $('#cancelSendReviewTop').addEventListener('click', () => finishSendReview(false));
   $('#sendReviewDialog').addEventListener('cancel', (event) => { event.preventDefault(); finishSendReview(false); });
   $('#composeAction').addEventListener('click', async () => {
-    const work = getCurrentWork();
-    if (!work.validation.valid) { await showAlert(work.validation.errors.join('\n')); return; }
-    const method = $('#sendMethod').value;
-    const count = work.items.length;
-    const connection = await sendRuntimeMessage({ type: 'connection-status' });
-    if (!connection.configured || !connection.connected) {
-      await showAlert(connection.configured ? '먼저 설정에서 Gmail 계정을 연결해주세요.' : '이 설치본에서 Google 로그인을 준비할 수 없습니다. 최신 설치본을 다시 설치해주세요.');
-      $('#settingsDialog').showModal();
-      await updateConnectionStatus();
-      return;
-    }
-    const rechecked = getCurrentWork();
-    if (!rechecked.validation.valid || rechecked.items.length !== count || $('#sendMethod').value !== method) {
-      await showAlert('확인 중 명단이나 발송 설정이 변경되었습니다. 다시 확인해주세요.');
-      updateComposeState();
-      return;
-    }
-    const scheduledAt = method === '예약 발송' ? new Date(`${$('#scheduleDate').value}T${$('#scheduleTime').value}`).toISOString() : '';
-    let sendReviewResult = null;
-    if (method === '임시 저장') {
-      if (!await showConfirm(`${count}개의 Gmail 초안을 생성할까요?`, '초안 생성 확인', '생성')) return;
-    } else {
-      const firstWarning = method === '예약 발송'
-        ? `예약 발송 형식입니다.\n${count}명에게 ${formatDateTime(scheduledAt)}에 발송하시겠습니까?\nGmail 초안으로 저장한 뒤 온라인에서 발송하므로 등록 후 PC를 꺼도 됩니다.`
-        : `즉시 발송 형식입니다.\n${count}명에게 지금 바로 발송하시겠습니까?`;
-      if (!await showConfirm(firstWarning, '발송 확인', method === '예약 발송' ? '예약' : '계속')) return;
-      sendReviewResult = await openSendReview(rechecked.items, method, scheduledAt, connection.email || '');
-      if (!sendReviewResult) return;
-    }
+    if (composeAttachmentBusy) return;
+    composeAttachmentBusy = true;
     $('#composeAction').disabled = true;
     try {
+      const input = getComposeInput();
+      const work = GmailFlowCore.createWorkItems(input);
+      if (!work.validation.valid) { await showAlert(work.validation.errors.join('\n')); return; }
+      const { method } = input;
+      const count = work.items.length;
+      const commonAttachments = [...state.attachments];
+      const options = recipientAttachmentOptions();
+      const sourceFiles = recipientAttachmentFiles;
+      const composeSnapshot = JSON.stringify(input);
+      const assertComposeUnchanged = () => {
+        if (composeSnapshot !== JSON.stringify(getComposeInput()) || JSON.stringify(options) !== JSON.stringify(recipientAttachmentOptions()) ||
+            sourceFiles !== recipientAttachmentFiles || commonAttachments.length !== state.attachments.length || commonAttachments.some((file, index) => file !== state.attachments[index])) {
+          throw new Error('확인하는 동안 명단, 메일 내용 또는 첨부가 변경되었습니다. 다시 확인해주세요.');
+        }
+      };
+      const connection = await sendRuntimeMessage({ type: 'connection-status' });
+      if (!connection.configured || !connection.connected) {
+        await showAlert(connection.configured ? '먼저 설정에서 Gmail 계정을 연결해주세요.' : '이 설치본에서 Google 로그인을 준비할 수 없습니다. 최신 설치본을 다시 설치해주세요.');
+        $('#settingsDialog').showModal();
+        await updateConnectionStatus();
+        return;
+      }
+      assertComposeUnchanged();
+      const scheduledAt = method === '예약 발송' ? new Date(`${input.scheduleDate}T${input.scheduleTime}`).toISOString() : '';
+      let items = work.items;
+      if (options.enabled) {
+        $('#composeHint').textContent = '대상별로 첨부 파일을 확인하고 있습니다…';
+        const result = await prepareRecipientAttachments(work, options, sourceFiles, commonAttachments, (current, total) => {
+          $('#composeHint').textContent = `대상별 첨부 확인 중 (${current}/${total})`;
+        });
+        assertComposeUnchanged();
+        if (!await reviewRecipientAttachmentResult(result, true, options)) return;
+        items = result.items;
+      }
+      let sendReviewResult = null;
+      if (method === '임시 저장') {
+        if (!await showConfirm(`${count}개의 Gmail 초안을 생성할까요?`, '초안 생성 확인', '생성')) return;
+      } else {
+        const firstWarning = method === '예약 발송'
+          ? `예약 발송 형식입니다.\n${count}명에게 ${formatDateTime(scheduledAt)}에 발송하시겠습니까?\nGmail 초안으로 저장한 뒤 온라인에서 발송하므로 등록 후 PC를 꺼도 됩니다.`
+          : `즉시 발송 형식입니다.\n${count}명에게 지금 바로 발송하시겠습니까?`;
+        if (!await showConfirm(firstWarning, '발송 확인', method === '예약 발송' ? '예약' : '계속')) return;
+        sendReviewResult = await openSendReview(items, method, scheduledAt, connection.email || '', commonAttachments);
+        if (!sendReviewResult) return;
+      }
+      assertComposeUnchanged();
       const batch = await sendRuntimeMessage({
         type: 'enqueue-mail-batch',
         payload: {
@@ -3263,12 +3410,15 @@ function bindEvents() {
           scheduledAt,
           sendIntervalMs: (sendReviewResult?.sendIntervalSeconds || 5) * 1000,
           senderEmail: connection.email || '',
-          attachments: state.attachments,
-          items: rechecked.items
+          attachments: commonAttachments,
+          items
         }
       });
       await refreshMailActivity();
       state.attachments = [];
+      recipientAttachmentFiles = [];
+      $('#recipientAttachmentInput').value = '';
+      $('#recipientAttachmentSelection').textContent = '선택된 파일 없음';
       renderAttachments();
       const registrationDetail = method === '예약 발송'
         ? 'Gmail 초안 저장 완료 · 예약 시각에 발송한 뒤 보낸편지함 기록까지 확인합니다.'
@@ -3278,6 +3428,7 @@ function bindEvents() {
     } catch (error) {
       await showAlert(error.message);
     } finally {
+      composeAttachmentBusy = false;
       updateComposeState();
     }
   });
@@ -3751,6 +3902,10 @@ function bindEvents() {
     const batch = state.mailBatches.find((item) => item.id === state.selectedHistoryBatchId);
     const failedItems = batch?.items.filter((item) => item.status === 'failed') || [];
     if (!batch || !failedItems.length) return;
+    if (failedItems.some((item) => item.recipientAttachmentRequired && !item.recipientAttachments?.length)) {
+      await showAlert('대상별 첨부 원본이 이 PC의 작업 기록에 없어 재전송하지 않았습니다. 원래 등록한 PC에서 진행해주세요.');
+      return;
+    }
     const connection = await sendRuntimeMessage({ type: 'connection-status' });
     if (!connection.connected) { await showAlert('이 작업의 Gmail 계정을 먼저 다시 연결해주세요.'); return; }
     if (batch.senderEmail && String(batch.senderEmail).toLowerCase() !== String(connection.email || '').toLowerCase()) {
@@ -3770,7 +3925,7 @@ function bindEvents() {
           sendIntervalMs: (retryReviewResult.sendIntervalSeconds || 5) * 1000,
           subjectTemplate: batch.subjectTemplate || '', bodyTemplate: batch.bodyTemplate || '', bodyHtmlTemplate: batch.bodyHtmlTemplate || '', postscriptTemplate: batch.postscriptTemplate || '',
           attachments: batch.attachments || [],
-          items: failedItems.map((item) => ({ email: item.email, subject: item.subject, body: item.body, bodyHtml: item.bodyHtml || GmailFlowCore.renderRichMail(batch.bodyHtmlTemplate, item.variables || {}, batch.postscriptTemplate), variables: item.variables || {} }))
+          items: failedItems.map((item) => ({ email: item.email, subject: item.subject, body: item.body, bodyHtml: item.bodyHtml || GmailFlowCore.renderRichMail(batch.bodyHtmlTemplate, item.variables || {}, batch.postscriptTemplate), variables: item.variables || {}, ...(item.recipientAttachments?.length ? { recipientAttachments: item.recipientAttachments, recipientAttachmentRequired: true } : {}) }))
         }
       });
       await refreshMailActivity();

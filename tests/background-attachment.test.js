@@ -534,5 +534,41 @@ function send(message) {
   const duplicateVerify = await send({ type: 'cloud-sync-verify', expectedFile: cloudDownload.data.file, expectedAccount: tokenProfileEmail });
   assert.equal(duplicateVerify.ok, false);
   assert.equal(duplicateVerify.code, 'CLOUD_SYNC_CONFLICT', 'duplicate appData files must never be resolved by arbitrary modified-time ordering');
+
+  data.mailBatches = [];
+  const rawMessages = [];
+  global.fetch = async (url, options) => {
+    if (isGmailProfileRequest(url)) return gmailProfileResponse(options);
+    if (isSentRecordRequest(url)) return sentRecordResponse(url);
+    const message = JSON.parse(options.body);
+    rawMessages.push(Buffer.from(message.message?.raw || message.raw, 'base64url').toString('utf8'));
+    const id = `personal-${rawMessages.length}`;
+    return { ok: true, status: 200, text: async () => JSON.stringify(url.endsWith('/messages/send') ? { id } : { id, message: { id } }) };
+  };
+  const groupFiles = ['planning.pdf', 'operations.pdf'].map((name, index) => ({ name, data: Buffer.from(`personal-${index}`).toString('base64') }));
+  const recipients = ['planning@example.com', 'operations@example.com'].map((email, index) => ({ email, subject: 'S', body: 'B', recipientAttachments: [groupFiles[index]] }));
+  const personal = { method: '임시 저장', senderEmail: tokenProfileEmail, items: recipients, attachments: [{ name: 'common.txt', data: 'Y29tbW9u' }] };
+  const rejected = await send({ type: 'enqueue-mail-batch', payload: { ...personal, attachments: [groupFiles[1]] } });
+  assert.equal(rejected.ok, false);
+  assert.equal(rawMessages.length, 0);
+  assert.equal((await send({ type: 'enqueue-mail-batch', payload: { ...personal, items: [recipients[0], { ...recipients[1], recipientAttachments: [] }] } })).ok, false);
+  assert.equal(rawMessages.length, 0);
+  const drafts = await send({ type: 'enqueue-mail-batch', payload: personal });
+  assert.equal(drafts.ok, true);
+  assert.equal(rawMessages.length, 2);
+  const verifyPersonalMime = (mime, index) => {
+    assert.ok(mime.includes(recipients[index].email));
+    assert.ok(mime.includes(groupFiles[index].name));
+    assert.ok(!mime.includes(groupFiles[1 - index].name));
+  };
+  rawMessages.forEach(verifyPersonalMime);
+  assert.ok(rawMessages.every((mime) => mime.includes('common.txt')));
+  const edit = await send({ type: 'update-draft-batch', batchId: drafts.data.id, payload: { subjectTemplate: 'Edited', bodyTemplate: 'Edited', attachments: [] } });
+  assert.equal(edit.ok, true);
+  rawMessages.slice(2, 4).forEach(verifyPersonalMime);
+  assert.ok(rawMessages.slice(2, 4).every((mime) => !mime.includes('common.txt')));
+  const immediate = await send({ type: 'enqueue-mail-batch', payload: { ...personal, method: '즉시 발송', items: [recipients[1]] } });
+  assert.equal(immediate.ok, true);
+  verifyPersonalMime(rawMessages.at(-1), 1);
   console.log('background attachment test passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
