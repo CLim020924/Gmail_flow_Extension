@@ -7763,6 +7763,17 @@
     $('#workflowTaskComplete').addEventListener('click', () => void saveWorkflowTask('complete'));
     $('#projectSettingsForm').addEventListener('submit', saveProjectSettings);
     $('#checkAppUpdate').addEventListener('click', () => void checkAppUpdate());
+    $('#repairAppShortcuts').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      const status = $('#shortcutRepairStatus');
+      button.disabled = true;
+      try {
+        await globalThis.workspaceDesktop.repairShortcuts();
+        status.textContent = '바탕화면과 시작 메뉴 바로가기를 복구했습니다.';
+      } catch (error) {
+        status.textContent = `바로가기를 복구하지 못했습니다: ${error.message}`;
+      } finally { button.disabled = false; }
+    });
     $('#installAppUpdate').addEventListener('click', async () => {
       if (appUpdateState.portable) { await globalThis.workspaceDesktop.openUpdateDownloads(); return; }
       const targetVersion = String(appUpdateState.checked?.feed?.version || '');
@@ -9449,6 +9460,7 @@
     if (standaloneProgram) navigate(standaloneProgram, { documentMode: launchDocumentMode });
     if (globalThis.workspaceDesktop) {
       const info = await globalThis.workspaceDesktop.getAppInfo();
+      $('#shortcutRepairControls').hidden = !info.canRepairShortcuts;
       $('#appVersion').textContent = `CMOE Workspace ${info.version}`;
       appUpdateState = { ...appUpdateState, currentVersion: info.version };
       try { appUpdateState = { ...appUpdateState, ...(await globalThis.workspaceDesktop.getUpdateStatus()) }; } catch (_) {}

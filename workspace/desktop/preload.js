@@ -96,6 +96,7 @@ contextBridge.exposeInMainWorld('workspaceDesktop', {
   saveSharedRoster: (roster) => ipcRenderer.invoke('workspace:roster:library-save', roster),
   deleteSharedRoster: (rosterId) => ipcRenderer.invoke('workspace:roster:library-delete', rosterId),
   getAppInfo: () => ipcRenderer.invoke('workspace:app-info'),
+  repairShortcuts: () => invokeWithStructuredError('workspace:repair-shortcuts'),
   getUpdateStatus: () => ipcRenderer.invoke('workspace:update-status'),
   checkForUpdates: () => ipcRenderer.invoke('workspace:update-check'),
   installUpdate: () => ipcRenderer.invoke('workspace:update-install'),

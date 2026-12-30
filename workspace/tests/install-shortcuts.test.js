@@ -37,6 +37,17 @@ const { installedAppShortcutPaths, repairInstalledAppShortcuts } = require('../d
       assert.equal(write.details.appUserModelId, 'kr.co.cmoe.workspace');
     });
     assert.throws(() => installedAppShortcutPaths({ desktopPath: 'relative', appDataPath }), /위치/);
+    const trial = await repairInstalledAppShortcuts({
+      appPath, desktopPath, appDataPath, updateTest: true,
+      shellApi: { writeShortcutLink(shortcutPath, operation, details) {
+        writes.push({ shortcutPath, operation, details });
+        fs.writeFileSync(shortcutPath, JSON.stringify(details));
+        return true;
+      } }
+    });
+    assert.ok(trial.paths.every((shortcut) => path.basename(shortcut) === 'CMOE Workspace Update Test.lnk'));
+    assert.ok(trial.paths.every((shortcut) => JSON.parse(fs.readFileSync(shortcut, 'utf8')).appUserModelId === 'kr.co.cmoe.workspace.update-test'));
+    assert.ok(expectedPaths.every((shortcut) => JSON.parse(fs.readFileSync(shortcut, 'utf8')).appUserModelId === 'kr.co.cmoe.workspace'));
     await assert.rejects(repairInstalledAppShortcuts({ appPath: path.join(root, 'missing.exe'), desktopPath, appDataPath, shellApi: {} }), /실행 파일/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

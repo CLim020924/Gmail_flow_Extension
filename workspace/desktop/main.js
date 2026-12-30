@@ -210,6 +210,19 @@ function assertUpdateNotClosing() {
   updateShutdownGate.assertOpenAllowed();
 }
 
+const isIsolatedUpdateApp = () => app.getName() === 'cmoe-workspace-update-test';
+const canRepairAppShortcuts = () => process.platform === 'win32' && app.isPackaged && !isSmokeTest && !process.env.PORTABLE_EXECUTABLE_DIR;
+
+function repairThisAppShortcuts() {
+  return repairInstalledAppShortcuts({
+    appPath: process.execPath,
+    desktopPath: app.getPath('desktop'),
+    appDataPath: app.getPath('appData'),
+    shellApi: shell,
+    updateTest: isIsolatedUpdateApp()
+  });
+}
+
 function activeBrowserPickerWindowHandle() {
   const owner = BrowserWindow.getFocusedWindow() || mainWindow;
   if (!owner || owner.isDestroyed()) return '';
@@ -1131,7 +1144,14 @@ function registerIpc() {
       return { ok: true, state: next, merged: mergedState.merged, externalConflict, externalConflictReason };
     });
   });
-  ipcMain.handle('workspace:app-info', () => ({ version: app.getVersion(), userDataPath: app.getPath('userData'), ...updateLaunchNotice.consume() }));
+  ipcMain.handle('workspace:app-info', () => ({ version: app.getVersion(), userDataPath: app.getPath('userData'), canRepairShortcuts: canRepairAppShortcuts(), ...updateLaunchNotice.consume() }));
+  ipcMain.handle('workspace:repair-shortcuts', async (event) => {
+    assertGuideModeAllows(event, 'Windows 바로가기 복구');
+    assertUpdateNotClosing();
+    if (!canRepairAppShortcuts() || mainWindow?.webContents !== event.sender) throw new Error('Windows에 설치된 Workspace의 전체 창에서만 바로가기를 복구할 수 있습니다.');
+    await repairThisAppShortcuts();
+    return { ok: true };
+  });
   ipcMain.handle('workspace:update-status', () => standardUpdater.status());
   ipcMain.handle('workspace:update-check', () => standardUpdater.check());
   ipcMain.handle('workspace:update-install', async (event) => {
@@ -1834,7 +1854,7 @@ function registerIpc() {
   }));
 }
 
-app.setAppUserModelId('kr.co.cmoe.workspace');
+app.setAppUserModelId(isIsolatedUpdateApp() ? 'kr.co.cmoe.workspace.update-test' : 'kr.co.cmoe.workspace');
 app.on('before-quit', (event) => {
   if (quitReady) {
     isQuitting = true;
@@ -2020,12 +2040,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged && !isSmokeTest) {
     if (startedAfterUpdate) {
       try {
-        await repairInstalledAppShortcuts({
-          appPath: process.execPath,
-          desktopPath: app.getPath('desktop'),
-          appDataPath: app.getPath('appData'),
-          shellApi: shell
-        });
+        await repairThisAppShortcuts();
       } catch (error) {
         // A locked .lnk must not prevent the newly installed app from opening.
         // The NSIS hook already performed the first repair attempt.
@@ -2038,7 +2053,28 @@ app.whenReady().then(async () => {
 
   if (app.getName() === 'cmoe-workspace-update-test' && startedAfterUpdate) {
     const marker = await storage.get('updateE2EMarker', null);
-    await writeUpdateE2EResult({ phase: 'restarted', version: app.getVersion(), markerPreserved: marker?.value === 'preserve-across-standard-update' });
+    try {
+      const checks = await mainWindow.webContents.executeJavaScript(`(async () => {
+        const waitFor = async (fn) => {
+          const deadline = Date.now()+12000;
+          while (!fn() && Date.now()<deadline) await new Promise(r=>setTimeout(r,25));
+          if (!fn()) throw new Error('Update test UI did not become ready');
+        };
+        await waitFor(()=>window.__workspaceGuide && document.querySelector('#shortcutRepairControls')?.hidden === false);
+        document.querySelector('#repairAppShortcuts').click();
+        await waitFor(()=>document.querySelector('#shortcutRepairStatus').textContent.includes('복구했습니다'));
+        document.querySelector('#guideTopicProgram').value = 'people';
+        const input = document.querySelector('#guideTopicQuery');
+        input.value = '셀 드래그'; input.dispatchEvent(new Event('input'));
+        const topic = document.querySelector('#guideTopicResults details');
+        topic?.querySelector('summary')?.click();
+        return { shortcutRepair: true, taskGuide: !!topic?.open && !window.__workspaceGuide.active };
+      })()`);
+      const latest = await standardUpdater.check();
+      await writeUpdateE2EResult({ phase: 'restarted', version: app.getVersion(), markerPreserved: marker?.value === 'preserve-across-standard-update', ...checks, noRepeatedUpdate: !latest.available });
+    } catch (error) {
+      await writeUpdateE2EResult({ phase: 'failed', version: app.getVersion(), error: error?.message || String(error) });
+    }
   } else if (updateE2EMode) {
     await storage.set('updateE2EMarker', { value: 'preserve-across-standard-update', createdByVersion: app.getVersion() });
     setTimeout(async () => {
