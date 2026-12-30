@@ -26,7 +26,7 @@
     "appId": "kr.co.cmoe.workspace",
     "productSlug": "cmoe-workspace",
     "exeName": "CMOE Workspace.exe",
-    "version": "1.15.59",
+    "version": "1.15.60",
     "versionComparisonPolicy": "three numeric components; only a numerically newer installer may update; same-version reinstall and downgrade are blocked",
     "installScope": "per-user",
     "installDirectory": "%LOCALAPPDATA%/Programs/CMOE Workspace for new installs; an existing registered installation is updated in place",
@@ -95,19 +95,19 @@
     "evidencePaths": ["docs/relay/CMOE-Workspace-1.14.8-Restoration.md", "workspace/tests/standard-updater.test.js", "workspace/tests/update-data-backup.test.js", "workspace/tests/update-shutdown-policy.test.js", "workspace/build/update-e2e.config.js", "workspace/scripts/serve-update-e2e.js", "workspace/scripts/preflight-build.js"]
   },
   "delivery": {
-    "installerPath": "workspace/desktop-dist/CMOE-Workspace-Setup-1.15.59-Windows.exe",
-    "blockmapPath": "workspace/desktop-dist/CMOE-Workspace-Setup-1.15.59-Windows.exe.blockmap",
+    "installerPath": "workspace/desktop-dist/CMOE-Workspace-Setup-1.15.60-Windows.exe",
+    "blockmapPath": "workspace/desktop-dist/CMOE-Workspace-Setup-1.15.60-Windows.exe.blockmap",
     "latestYmlPath": "workspace/desktop-dist/latest.yml",
     "portablePath": null,
-    "version": "1.15.59",
+    "version": "1.15.60",
     "architecture": "x64",
-    "installerBytes": 145630645,
-    "installerSha256": "637FA7A5D3CEBE1769E2AA14397A9DD65E32CF5B857E9C9AD265B30BAEC7D96D",
-    "blockmapBytes": 153523,
+    "installerBytes": 145639355,
+    "installerSha256": "885DC8D6BF47EFE1CABF414363FDFAF6B7A88EE9FB26254714A88A8A6EFD06BB",
+    "blockmapBytes": 153072,
     "actualSignatureStatus": "NotSigned (no trusted Windows code-signing certificate configured)",
     "sourceLicenseZip": null,
-    "localInstallResult": "Node tests, full-window Electron review tests, build preflight and packaged 11-guide/215-step smoke passed; isolated 1.15.58 to 1.15.59 differential update, NSIS UI, three windows, automatic restart, backup and synthetic project, roster, and template, and both shortcuts verified; production installation not changed",
-    "siteDeploymentExplicitScope": "publish the approved full-window mail review Windows installer and in-app feed",
-    "siteDeploymentResult": "distribution release cmoe-workspace-v1.15.59; Cresero Worker 3e7a62d5-eded-4919-a32e-bc76361fc54c; complete public installer SHA-256/SHA-512, update.json, latest.yml, prior/new blockmaps, Range 206, and download page verified"
+    "localInstallResult": "Isolated 1.15.59 to 1.15.60 in-app update; native installer, three windows, automatic restart, restored shortcuts, settings repair and task guide, unchanged production links, preserved test project, roster and mail template in live data and backup, and no repeated update verified. Production installation not changed.",
+    "siteDeploymentExplicitScope": "publish the shortcut maintenance and task-help Windows installer and in-app feed",
+    "siteDeploymentResult": "distribution release cmoe-workspace-v1.15.60; Cresero Worker 12aa72ba-d218-4bb1-b38d-9af557daf868"
   }
 }
