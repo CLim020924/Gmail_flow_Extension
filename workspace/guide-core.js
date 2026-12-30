@@ -325,6 +325,17 @@
 
   const guideById = (id) => GUIDES.find((guide) => guide.id === id) || null;
 
+  function searchGuideSteps(guideId = '', query = '') {
+    const terms = String(query).normalize('NFKC').toLowerCase().trim().split(/\s+/u).filter(Boolean);
+    if (!guideId && !terms.length) return [];
+    return GUIDES.filter((guide) => !guideId || guide.id === guideId).flatMap((guide) =>
+      guide.steps.filter((item) => {
+        const searchable = [guide.name, item.title, item.description].join(' ').normalize('NFKC').toLowerCase();
+        return terms.every((term) => searchable.includes(term));
+      }).map((item) => ({ guideId: guide.id, guideName: guide.name, stepId: item.id, title: item.title, description: item.description }))
+    );
+  }
+
   function dateKeyInSeoul(value = new Date()) {
     const formatter = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
@@ -533,6 +544,7 @@
     GUIDE_VERSION,
     GUIDES,
     guideById,
+    searchGuideSteps,
     createDemoState,
     dateKeyInSeoul,
     addDateDays,

@@ -3534,6 +3534,7 @@ function bindEvents() {
     state.attachments.splice(Number(button.dataset.removeAttachment), 1);
     renderAttachments();
   });
+  $('#openAttachmentGuide').addEventListener('click', () => $('#attachmentGuideDialog').showModal());
   $('#recipientAttachmentEnabled').addEventListener('change', refreshRecipientAttachmentOptions);
   renderRecipientFileGroups();
   $('#addRecipientAttachmentGroup').addEventListener('click', () => {

@@ -22,6 +22,20 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: 1160, height: 820, webPreferences: { preload: host.preloadPath, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   win.removeMenu();
   await win.loadFile(host.pagePath);
+  const guide = await win.webContents.executeJavaScript(`(async () => {
+    const readyBy = Date.now()+6000;
+    while (!document.querySelector('[data-group-files]') && Date.now()<readyBy) await new Promise(r=>setTimeout(r,20));
+    const dialog = document.querySelector('#attachmentGuideDialog');
+    document.querySelector('#openAttachmentGuide').click();
+    const topics = [...dialog.querySelectorAll('details')];
+    const independent = dialog.open && topics.length === 4 && topics.every(topic => !topic.open);
+    topics[1].open = true;
+    topics[2].open = true;
+    const isolated = !topics[1].open && topics[2].open && !document.querySelector('#recipientAttachmentEnabled').checked;
+    dialog.close();
+    return independent && isolated;
+  })()`);
+  assert.equal(guide, true, 'Attachment help must open by itself without changing compose settings');
   const result = await win.webContents.executeJavaScript(`(async () => {
     const bytes = Uint8Array.from(${JSON.stringify(bytes)});
     const file = new File([bytes], 'Cert_Alex Kim (Planning).pdf', { type: 'application/pdf' });

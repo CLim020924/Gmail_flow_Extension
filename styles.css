@@ -245,6 +245,12 @@ button.compose-variable-chip { cursor: pointer; }
 .login-browser-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 14px; }
 .login-browser-actions > :only-child, .login-browser-actions > [data-login-browser-choice=""] { margin-left: auto; }
 .send-review-dialog { width: min(660px, calc(100vw - 24px)); }
+.attachment-guide-dialog { width: min(600px, calc(100vw - 24px)); }
+.attachment-guide-dialog details { border-top: 1px solid #deded9; padding: 9px 0; }
+.attachment-guide-dialog summary { cursor: pointer; font-weight: 700; }
+.attachment-guide-dialog ol { padding-left: 22px; }
+.attachment-guide-dialog li + li { margin-top: 6px; }
+.attachment-guide-dialog p, .attachment-guide-dialog li { line-height: 1.55; overflow-wrap: anywhere; }
 html:has(#sendReviewDialog[open]), body:has(#sendReviewDialog[open]) { overflow: hidden; }
 body.window-mode:has(#sendReviewDialog[open]) { overflow: hidden; }
 #sendReviewDialog {

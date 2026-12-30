@@ -98,6 +98,7 @@
         <div class="attachment-section">
           <div class="attachment-heading">
             <span>첨부파일</span>
+            <button id="openAttachmentGuide" type="button" class="ghost compact-action">첨부 도움말</button>
             <label class="attachment-picker" aria-label="첨부파일 선택">
               <span aria-hidden="true">📎</span><span>선택</span>
               <input id="attachmentInput" type="file" multiple>
@@ -296,6 +297,36 @@
         <div id="previewBody" class="gmail-message-body preline"></div>
       </div>
       <button class="primary" value="cancel">확인</button>
+    </form>
+  </dialog>
+  <dialog id="attachmentGuideDialog" class="attachment-guide-dialog" aria-labelledby="attachmentGuideTitle">
+    <form method="dialog">
+      <div class="section-heading">
+        <div><h2 id="attachmentGuideTitle">첨부파일 도움말</h2><p class="muted">지금 필요한 항목만 펼쳐 보세요.</p></div>
+        <button class="ghost icon-button" aria-label="첨부 도움말 닫기">×</button>
+      </div>
+      <details name="attachment-guide-topic">
+        <summary>모두에게 같은 파일 첨부</summary>
+        <p><strong>첨부파일 → 선택</strong>에서 파일을 고릅니다. 여기에 추가한 파일은 받는 사람 모두에게 첨부됩니다.</p>
+      </details>
+      <details name="attachment-guide-topic">
+        <summary>명단에 맞는 파일을 사람마다 다르게 첨부</summary>
+        <ol>
+          <li><strong>대상별 첨부 자동 매칭</strong>을 펼치고 <strong>명단에 맞는 파일만 각 메일에 첨부</strong>를 켭니다.</li>
+          <li><strong>비교할 명단 열</strong>을 고릅니다. 동명이인은 명단과 파일명에 모두 <code>김민수(경영기획팀)</code>처럼 구분을 적습니다.</li>
+          <li>파일 묶음마다 공통 앞말·뒷말을 입력합니다. 예를 들어 <code>김민수(경영기획팀)_2026_회계정리.pdf</code>의 뒷말은 확장자를 뺀 <code>_2026_회계정리</code>입니다. 공통 부분을 뺀 이름 전체가 명단 값과 맞아야 합니다.</li>
+          <li><strong>이 묶음에 파일 추가</strong>로 여러 번 고를 수 있습니다. 파일명 규칙이 다르면 <strong>＋ 파일 묶음 추가</strong>를 누르고, 마지막에 <strong>첨부 매칭 확인</strong>을 눌러 대상별 파일을 확인합니다.</li>
+        </ol>
+      </details>
+      <details name="attachment-guide-topic">
+        <summary>PDF 안의 이름까지 확인</summary>
+        <p>묶음의 <strong>PDF 이름 검사 쪽</strong>에 <code>2</code> 또는 <code>2-4</code>를 입력합니다. <strong>이름 앞 항목명</strong>이 <code>성명</code>이면 PDF에 <code>성명: 김민수(경영기획팀)</code>처럼 적힌 값을 확인합니다. 검사 쪽을 비우면 파일명만 비교합니다. 이미지로만 된 PDF는 이름을 읽지 못할 수 있습니다.</p>
+      </details>
+      <details name="attachment-guide-topic">
+        <summary>저장하거나 보내기 전에 PDF 미리보기</summary>
+        <p>묶음의 <strong>PDF 미리보기 쪽</strong>은 이름 검사와 별개입니다. 검토 화면에서 왼쪽 이름을 선택한 다음 오른쪽 파일을 누르세요. PDF가 열린 상태에서 <strong>파일명 옆 ×</strong>를 누르면 목록으로 돌아옵니다. 지정한 쪽만 미리 볼 뿐 원본 첨부는 자르지 않습니다.</p>
+      </details>
+      <div class="footer-actions"><button class="button">닫기</button></div>
     </form>
   </dialog>
   <dialog id="recipientAttachmentReview" class="send-review-dialog" aria-labelledby="recipientAttachmentReviewTitle">

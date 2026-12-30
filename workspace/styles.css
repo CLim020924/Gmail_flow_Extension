@@ -1166,6 +1166,14 @@ button.variable-chip.valid:hover { border-color: #397c60; background: #e1f3e9; }
 .guide-management-group > summary small { margin-top: 3px; color: var(--muted); font-size: 10px; }
 .guide-management-group[open] > summary > span:last-child { transform: rotate(45deg); }
 .guide-management-group .guide-card-grid { padding: 0 12px 12px; }
+.guide-topic-finder { padding: 0 12px 12px; }
+.guide-topic-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 8px; }
+.guide-topic-filters label { display: grid; gap: 4px; min-width: 0; }
+.guide-topic-filters :is(input, select) { width: 100%; }
+#guideTopicResults details { border-top: 1px solid var(--border, #deded9); padding: 7px 0; }
+#guideTopicResults summary { cursor: pointer; display: revert; }
+#guideTopicResults summary small { display: inline-block; margin-left: 8px; opacity: .75; }
+#guideTopicResults p { padding-left: 14px; }
 
 .guide-layer { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; overflow: visible; border: 0; background: transparent; color: var(--text); pointer-events: none; }
 .guide-layer[popover]:popover-open { display: block; }

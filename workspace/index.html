@@ -1186,6 +1186,18 @@
     </div>
     <div class="dialog-body guide-library-body">
       <div class="guide-safety-note"><span class="guide-safety-icon" aria-hidden="true">✓</span><div><strong>실제 프로젝트와 외부 서비스는 바뀌지 않습니다.</strong><p>가이드 안의 입력·일정 변경은 종료하면 사라집니다. Google·Zoom·Gmail·Drive·파일 저장은 안전한 모의 결과로만 체험합니다.</p></div><kbd>Esc</kbd></div>
+      <details id="guideTopicFinder" class="guide-management-group">
+        <summary><span><strong>필요한 작업만 찾아보기</strong><small>전체 과정을 시작하지 않고 원하는 단계의 설명만 봅니다.</small></span><span aria-hidden="true">＋</span></summary>
+        <div class="guide-topic-finder">
+          <div class="guide-topic-filters">
+            <label>프로그램·과정 <select id="guideTopicProgram"><option value="">전체</option></select></label>
+            <label>찾을 작업 <input id="guideTopicQuery" type="search" placeholder="예: 셀 드래그, 초안, PDF" maxlength="100"></label>
+          </div>
+          <p id="guideTopicStatus" class="muted" role="status"></p>
+          <div id="guideTopicResults"></div>
+          <p class="muted">사람별 파일 첨부와 PDF 검사 안내는 <strong>Gmail Flow → 메일 작성 → 첨부 도움말</strong>에서 볼 수 있습니다.</p>
+        </div>
+      </details>
       <section aria-labelledby="guideFeaturedTitle"><h3 id="guideFeaturedTitle" class="guide-section-title">전체 과정</h3><div id="guideFeaturedCatalog" class="guide-featured-catalog"></div></section>
       <section aria-labelledby="guideProgramTitle"><h3 id="guideProgramTitle" class="guide-section-title">프로그램별 가이드</h3><div id="guideProgramCatalog" class="guide-card-grid"></div></section>
       <details class="guide-management-group">

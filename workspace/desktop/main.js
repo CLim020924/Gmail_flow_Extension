@@ -4101,6 +4101,18 @@ app.whenReady().then(async () => {
           document.querySelector('[data-nav="settings"]').click(); await waitFor(() => document.querySelector('#page-settings')?.classList.contains('active'), 'guide settings page');
           document.querySelector('#openGuideLibrary').click(); await waitFor(() => document.querySelector('#guideLibraryDialog')?.open, 'guide chooser');
           const chooserCards = document.querySelectorAll('[data-guide-start]').length;
+          const topicFinder = document.querySelector('#guideTopicFinder');
+          const topicProgram = document.querySelector('#guideTopicProgram');
+          const topicQuery = document.querySelector('#guideTopicQuery');
+          topicFinder.open = true;
+          topicProgram.value = 'people';
+          topicQuery.value = '셀 드래그';
+          topicQuery.dispatchEvent(new Event('input'));
+          const topic = document.querySelector('#guideTopicResults details');
+          if (!topic || topic.open || globalThis.__workspaceGuide.active) throw new Error('Quick guide did not find an independent topic');
+          topic.querySelector('summary').click();
+          if (!topic.open || !topic.textContent.includes('드래그') || globalThis.__workspaceGuide.active) throw new Error('Quick guide started the full tour or did not show the explanation');
+          topicFinder.open = false;
           const programCards = document.querySelectorAll('#guideProgramCatalog [data-guide-start]').length;
           const expectedChooserCards = globalThis.WorkspaceGuideCore.GUIDES.length;
           const expectedProgramCards = globalThis.WorkspaceGuideCore.GUIDES.filter((guide) => guide.group === 'program').length;

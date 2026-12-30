@@ -1,8 +1,14 @@
 const assert = require('node:assert/strict');
 const Core = require('../workspace-core');
+const Guide = require('../guide-core');
 
 function run() {
   assert.equal(Core.MODULE_CATALOG.every((module) => module.page === module.id), true);
+  assert.deepEqual(Guide.searchGuideSteps(), []);
+  assert.equal(Guide.searchGuideSteps('gmail').length, Guide.guideById('gmail').steps.length);
+  assert.ok(Guide.searchGuideSteps('people', '셀 드래그').some((step) => step.stepId === 'people-range'));
+  assert.ok(Guide.searchGuideSteps('', 'Ｅｘｃｅｌ').some((step) => step.stepId === 'gmail-body'));
+  assert.deepEqual(Guide.searchGuideSteps('gmail', '일치하지않는검색어'), []);
 
   let state = Core.createEmptyState();
   assert.equal(state.projects.length, 0);

@@ -5455,6 +5455,31 @@
     featured.replaceChildren(...GuideCore.GUIDES.filter((guide) => guide.group === 'featured').map(guideChoiceCard));
     programs.replaceChildren(...GuideCore.GUIDES.filter((guide) => guide.group === 'program').map(guideChoiceCard));
     management.replaceChildren(...GuideCore.GUIDES.filter((guide) => guide.group === 'management').map(guideChoiceCard));
+    const program = $('#guideTopicProgram');
+    if (program?.options.length === 1) GuideCore.GUIDES.forEach((guide) => program.add(new Option(guide.name, guide.id)));
+    renderGuideTopics();
+  }
+
+  function renderGuideTopics() {
+    const program = $('#guideTopicProgram');
+    const query = $('#guideTopicQuery');
+    const list = $('#guideTopicResults');
+    if (!program || !query || !list || !GuideCore) return;
+    const matches = GuideCore.searchGuideSteps(program.value, query.value);
+    const limited = matches.slice(0, 30);
+    list.replaceChildren(...limited.map((match) => {
+      const details = element('details');
+      details.setAttribute('name', 'guide-topic-result');
+      const title = element('summary', '', match.title);
+      title.append(element('small', '', match.guideName));
+      details.append(title, element('p', '', match.description));
+      return details;
+    }));
+    $('#guideTopicStatus').textContent = !program.value && !query.value.trim()
+      ? '프로그램을 고르거나 작업 이름을 입력하세요.'
+      : !matches.length ? '일치하는 단계가 없습니다. 다른 단어로 찾아보세요.'
+      : matches.length > limited.length ? `${matches.length}개 중 ${limited.length}개 표시 · 검색어를 추가하면 결과를 좁힐 수 있습니다.`
+      : `${matches.length}개 단계 · 보고 싶은 설명만 펼쳐 보세요.`;
   }
 
   function openGuideLibrary() {
@@ -6069,6 +6094,8 @@
   function bindGuideEvents() {
     renderGuideCatalog();
     $('#openGuideLibrary')?.addEventListener('click', openGuideLibrary);
+    $('#guideTopicProgram')?.addEventListener('change', renderGuideTopics);
+    $('#guideTopicQuery')?.addEventListener('input', renderGuideTopics);
     $('#guideLibraryDialog')?.addEventListener('click', (event) => { const start = event.target.closest('[data-guide-start]'); if (start) void startGuide(start.dataset.guideStart); });
     $('#guideNext')?.addEventListener('click', () => void advanceGuideStep(1));
     $('#guidePrevious')?.addEventListener('click', () => void advanceGuideStep(-1));
