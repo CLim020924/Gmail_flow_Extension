@@ -398,3 +398,9 @@
 - Electron 합성 명단 300명/PDF 594개에서 검사 켬·끔 매칭, 세 검토 모드와 체크 동기화 확인. 일반 샘플 첫 미리보기 P95 173ms, 재열기 P95 8ms; 고밀도 이미지 90쪽 PDF의 선택 페이지는 0.87~1.57초. 패키징 스모크 11개 가이드/215단계 통과. 운영 Gmail 초안·메일 발송 또는 Apps Script 변경 없음.
 - 분리 시험판 1.15.57 → 1.15.58에서 메인·Gmail Flow·문서 편집 창으로 시작해 증분 설치, 자동 재실행, 저장 표식·백업·바로가기 확인. 운영 설치 및 계정을 변경하지 않았다.
 - `CLim020924/cresero-downloads:cmoe-workspace-v1.15.58`, `cresero-main` Worker `364bdf78-a5d7-46d2-b974-3b750fdb8ff8` 100%. 공개 145,630,442 bytes, SHA-256 `98D259070ADA4443EFC8C522B6B7D7CC9385B67D0051E9163AAC5293B178D617`. 공개 전체 다운로드·표준 SHA-512·Range 206·구/신 blockmap이 로컬 빌드와 일치.
+
+## 1.15.59 메일 검토 창 전체 화면
+
+- 소스 `5b29129`. 초안·예약·즉시발송 공통 검토 화면이 앱 내부 전체를 채운다. 데스크톱에서 PDF를 열고 닫아도 목록과 본문 위치가 유지되고, 좁은 창에서도 하단 버튼을 고정한다. Node 전체 테스트, 세 모드·좁은 창 Electron 검사, 패키징 스모크 11개 가이드/215단계 통과.
+- 분리된 설치형 1.15.58 → 1.15.59에서 메인·Gmail Flow·문서 편집 3개 창, 증분 다운로드, 네이티브 설치창, 자동 재실행, 데이터 표식·합성 프로젝트·명단·메일 양식의 원본 및 백업, 바탕화면·시작 메뉴 바로가기 확인. 운영 앱과 Google 계정은 변경하지 않았다.
+- `CLim020924/cresero-downloads:cmoe-workspace-v1.15.59`, `cresero-main` Worker `3e7a62d5-eded-4919-a32e-bc76361fc54c` 100%. 145,630,645 bytes, SHA-256 `637FA7A5D3CEBE1769E2AA14397A9DD65E32CF5B857E9C9AD265B30BAEC7D96D`, FileVersion/ProductVersion 1.15.59, Authenticode `NotSigned`. 다운로드 페이지, 전체 공개 재다운로드, SHA-512, Range 206 및 구/신 blockmap 확인.
