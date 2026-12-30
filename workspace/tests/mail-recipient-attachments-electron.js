@@ -20,6 +20,7 @@ app.whenReady().then(async () => {
   pdf.addPage().drawText('Name: Alex Kim (Planning)', { font });
   const bytes = Array.from(await pdf.save());
   const win = new BrowserWindow({ show: false, width: 1160, height: 820, webPreferences: { preload: host.preloadPath, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  win.removeMenu();
   await win.loadFile(host.pagePath);
   const result = await win.webContents.executeJavaScript(`(async () => {
     const bytes = Uint8Array.from(${JSON.stringify(bytes)});
@@ -82,8 +83,16 @@ async function verifyReviewDialog(win, bytes) {
     const items = [{ email: 'a@example.com', reviewRecipientName: '김민수(경영기획팀)', subject: '첨부 확인', body: '검토용 문서입니다.', recipientAttachments: [entry] },
       { email: 'b@example.com', reviewRecipientName: '김민수(운영지원팀)', subject: '첨부 확인', body: '두 번째 메일입니다.', recipientAttachments: [{ ...entry, id: 'mock-b', name: 'B.pdf', pdfReview: { preview: { first: 2, last: 2 } } }] }];
     const wait = async (test) => { const end=Date.now()+8000; while(!test() && Date.now()<end) await new Promise(r=>setTimeout(r,10)); if(!test()) throw new Error($('#sendReviewPdfStatus').textContent); };
+    const assertFullWindow = () => {
+      const dialog = $('#sendReviewDialog').getBoundingClientRect();
+      const footer = $('.send-review-actions').getBoundingClientRect();
+      if (dialog.x !== 0 || dialog.y !== 0 || dialog.width !== innerWidth || dialog.height !== innerHeight || footer.bottom !== dialog.bottom) throw new Error('Review does not fill the app window: '+JSON.stringify({dialog,innerWidth,innerHeight,footerBottom:footer.bottom}));
+    };
     for (const method of ['임시 저장','예약 발송','즉시 발송']) {
       const pending=openSendReview(items,method,'','test@example.com',[]);
+      assertFullWindow();
+      const paneBefore = $('#sendReviewAttachmentPane').getBoundingClientRect();
+      const mailBefore = $('.send-review-mail').getBoundingClientRect();
       const rail=$('#sendReviewRosterList');
       if (rail.children.length!==2 || rail.children[0].querySelector('button').textContent!==items[0].reviewRecipientName) throw new Error('Wrong names in roster');
       if ($('#sendReviewIntervalField').hidden!==(method==='임시 저장')) throw new Error('Wrong interval visibility');
@@ -93,6 +102,12 @@ async function verifyReviewDialog(win, bytes) {
       if (rail.children[0].querySelector('input').checked || rail.children[0].classList.contains('is-approved')) throw new Error('Main checkbox did not sync');
       $('#sendReviewAttachmentList button').click();
       await wait(()=>!$('#sendReviewPdfImage').hidden);
+      assertFullWindow();
+      const paneAfter = $('#sendReviewAttachmentPane').getBoundingClientRect();
+      const mailAfter = $('.send-review-mail').getBoundingClientRect();
+      const sameBounds = (before, after) => ['x','y','width','height'].every(key => before[key] === after[key]);
+      const pdfBounds = $('#sendReviewPdfView').getBoundingClientRect();
+      if (!sameBounds(paneBefore,paneAfter) || !sameBounds(mailBefore,mailAfter) || Math.abs(pdfBounds.height - (paneAfter.height - 2)) > 1) throw new Error('Opening the PDF moved the layout or did not fill its pane: '+JSON.stringify({paneBefore,paneAfter,mailBefore,mailAfter,pdfBounds}));
       if (!$('#sendReviewAttachmentListView').hidden || !$('#sendReviewPdfPage').textContent.startsWith('1쪽')) throw new Error('Wrong starting page or pane');
       $('#nextSendReviewPdf').click();
       await wait(()=>!$('#sendReviewPdfImage').hidden);
@@ -108,9 +123,36 @@ async function verifyReviewDialog(win, bytes) {
       if (!rail.children[1].classList.contains('is-approved')) throw new Error('Second row not passed');
       $('#cancelSendReview').click(); await pending;
     }
+    const noAttachment = openSendReview([{...items[0], recipientAttachments:[]}], '즉시 발송', '', 'test@example.com', []);
+    assertFullWindow();
+    if (!$('#sendReviewAttachmentPane').hidden) throw new Error('Unexpected attachment pane');
+    $('#cancelSendReview').click(); await noAttachment;
     return 'pass';
   } catch(error){return String(error.stack || error);} })()`);
   assert.equal(result, 'pass');
+  const desktopSize = win.getContentSize();
+  try {
+    for (const width of [640, 420]) {
+      win.setContentSize(width, 540);
+      const narrow = await win.webContents.executeJavaScript(`(async () => {
+        const end = Date.now()+2500;
+        while ((Math.abs(innerWidth - ${width}) > 2 || Math.abs(innerHeight - 540) > 2) && Date.now()<end) await new Promise(r=>setTimeout(r,25));
+        const pending = openSendReview([{email:'a@example.com', reviewRecipientName:'김민수', subject:'검토', body:'본문', recipientAttachments:[{name:'A.pdf'}]}], '임시 저장', '', 'test@example.com', []);
+        try {
+          const dialog = $('#sendReviewDialog').getBoundingClientRect();
+          const footer = $('.send-review-actions').getBoundingClientRect();
+          const split = $('.send-review-split');
+          const attachment = $('#sendReviewAttachmentPane');
+          split.scrollTop = split.scrollHeight;
+          return {width:dialog.width,height:dialog.height,viewportWidth:innerWidth,viewportHeight:innerHeight,footerBottom:footer.bottom,scrollWidth:split.scrollWidth,clientWidth:split.clientWidth,scrollTop:split.scrollTop,attachmentBottom:attachment.getBoundingClientRect().bottom,footerTop:footer.top};
+        } finally { $('#cancelSendReview').click(); await pending; }
+      })()`);
+      assert.ok(Math.abs(narrow.viewportWidth-width) <= 2 && Math.abs(narrow.viewportHeight-540) <= 2 &&
+        narrow.width === narrow.viewportWidth && narrow.height === narrow.viewportHeight && narrow.footerBottom === narrow.height &&
+        narrow.scrollWidth === narrow.clientWidth && narrow.scrollTop > 0 && narrow.attachmentBottom <= narrow.footerTop,
+      `Review should fit the ${width}px window and allow reaching the attachment pane: ${JSON.stringify(narrow)}`);
+    }
+  } finally { win.setContentSize(...desktopSize); }
   console.log('All three review modes: name rail, synchronized green approval, full preview pane, range navigation and X passed.');
 }
 
