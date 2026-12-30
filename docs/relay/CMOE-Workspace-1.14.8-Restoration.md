@@ -379,3 +379,9 @@
 - 명단의 열로 대상별 파일을 매칭하고 선택한 PDF 페이지의 이름까지 확인하는 기능을 배포했다. 단위 시험, Electron PDF 페이지·IPC 검증 및 패키징된 앱의 11개 가이드/215단계 스모크를 통과했다. 실제 Gmail 발송이나 운영 Apps Script 배포는 하지 않았다.
 - 분리된 1.15.54 → 1.15.55에서 세 창 종료, 증분 다운로드, NSIS 진행 창, 자동 재실행, 저장 표식과 로컬 백업, 바탕화면·시작 메뉴 바로가기와 재실행 후 중복 업데이트 없음 확인.
 - 배포 Release `CLim020924/cresero-downloads:cmoe-workspace-v1.15.55`, `cresero-main` Worker `364ae072-d8b2-4d23-a435-29bef6bcf839` 100%. 파일 145,625,154 bytes, SHA-256 `F61E0FB4F8C0265D504AE571EEAA6386D7BB5BC6A9935D5FF11E390D245C7610`, FileVersion/ProductVersion 1.15.55, Authenticode `NotSigned`. 공개 전체 재다운로드와 표준 피드 SHA-512, Range 206, 구/신 blockmap, Apps Script ZIP을 검증했다.
+
+## 1.15.56 복수 뒷말과 대상별 첨부 300명 검증
+
+- 소스 `e2b64ab`. 뒷말을 여러 줄로 입력하고 작업당 1,000개·40MB까지 첨부한다. 300명·PDF 594개, 동명이인 18명, 실제 CMOE 가져오기에서 파일명·PDF 2쪽 각각 일치. 즉시 Gmail MIME과 예약 Apps Script 100명씩 3건은 모의 전송으로 각 594개 바이트를 대조했다. 운영 Google Apps Script의 프로젝트가 현재 로그인 계정에 없어 원격 배포는 변경하지 않았다.
+- 분리된 1.15.55→1.15.56 증분 업데이트, 세 창 종료, NSIS 진행 창, 자동 재실행, 백업·데이터 표식과 바로가기, 패키징 스모크 11개 가이드/215단계 통과.
+- `CLim020924/cresero-downloads:cmoe-workspace-v1.15.56`, `cresero-main` Worker `4d0c9371-af43-4518-b220-31868188adf8` 100%. 설치 파일 145,625,750 bytes, SHA-256 `D50A82DB31CA9B11678D0BC410117F9A02EAA12372FA522D30B0286F4BA2AA8F`, FileVersion 1.15.56, Authenticode `NotSigned`. 공개 전체 재다운로드, SHA-512, Range 206, 이전/새 blockmap 및 최신 스크립트 ZIP 검증.
